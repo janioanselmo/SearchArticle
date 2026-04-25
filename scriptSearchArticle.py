@@ -6,6 +6,8 @@ import requests
 import bibtexparser
 import csv
 
+APP_EMAIL = "anselmo.janio@gmail.com"
+
 def search_crossref(query, year_from=None, year_to=None):
     """
     Busca artigos na base Crossref usando a API Habanero.
@@ -86,7 +88,7 @@ def search_pubmed(query, year_from=None, year_to=None):
     Returns:
         list: Lista de dicionários com: title, author, doi, year, url, type
     """
-    pubmed = PubMed(tool="PubMedSearcher", email="example@example.com")
+    pubmed = PubMed(tool="PubMedSearcher", email=APP_EMAIL)
     query_string = query
 
     results = []
