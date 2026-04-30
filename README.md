@@ -171,3 +171,16 @@ This key helps reduce HTTP `429` rate limit errors.
 ### License
 
 See the license defined in the remote repository.
+
+### Auditoria / Audit
+#### PT-BR
+- A integracao com APIs publicas precisa de tratamento explicito para rate limit, indisponibilidade e falhas de rede.
+- O e-mail da API e eventuais chaves de acesso devem ficar documentados fora do codigo fonte.
+- A reproducibilidade do ambiente Python deve ser travada por versao e requisitos.
+- Se houver saida em arquivo, o formato final precisa ser consistente entre execucoes.
+#### EN
+- Integration with public APIs needs explicit handling for rate limits, downtime and network failures.
+- The API email and any access keys should be documented outside source code.
+- Python environment reproducibility should be pinned by version and requirements.
+- If output is written to disk, the final format needs to stay consistent across runs.
+
