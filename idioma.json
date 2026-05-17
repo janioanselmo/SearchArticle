@@ -35,7 +35,10 @@
     "success": "Sucesso",
     "csv_saved": "CSV salvo.",
     "bib_saved": "BibTeX salvo.",
-    "pdf_saved": "PDF salvo."
+    "pdf_saved": "PDF salvo.",
+    "status_searching": "Buscando artigos...",
+    "status_downloading": "Baixando PDF...",
+    "status_results": "{count} resultado(s)"
   },
   "en": {
     "menu_file": "File",
@@ -73,6 +76,9 @@
     "success": "Success",
     "csv_saved": "CSV saved.",
     "bib_saved": "BibTeX saved.",
-    "pdf_saved": "PDF saved."
+    "pdf_saved": "PDF saved.",
+    "status_searching": "Searching articles...",
+    "status_downloading": "Downloading PDF...",
+    "status_results": "{count} result(s)"
   }
 }
