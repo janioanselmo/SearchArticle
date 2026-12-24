@@ -18,8 +18,11 @@ import csv
 import json
 import logging
 import os
+import tempfile
 import threading
+import time
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote
@@ -30,6 +33,8 @@ from habanero import Crossref
 from pymed import PubMed
 
 from helpers import (
+    author_matches,
+    bibtex_authors,
     build_article,
     clean_doi,
     crossref_pdf_url,
@@ -39,9 +44,12 @@ from helpers import (
     first_pdf_link,
     generate_bib_key,
     identifier_value,
+    person_name,
     safe_pdf_filename,
     safe_year,
+    unique_bib_keys,
     year_matches,
+    year_range_error,
 )
 from http_client import get_session
 
@@ -57,6 +65,10 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 LANG_FILE = _SCRIPT_DIR / "idioma.json"
 LOG_FILE = _SCRIPT_DIR / "search_article.log"
 DEFAULT_LIMIT = 20
+MAX_RETRY_WAIT_S = 10
+UNPAYWALL_WORKERS = 4
+# Internal fields, not exported to CSV.
+INTERNAL_FIELDS = ("authors", "publisher_pdf")
 
 # Configure logging once at import. File handler captures every run (append),
 # stderr handler is convenient during development. PyInstaller --windowed has
@@ -70,6 +82,29 @@ logging.basicConfig(
     ],
 )
 logger = logging.getLogger("searchArticle")
+
+
+class SourceError(Exception):
+    """A source could not answer; ``reason`` is a key of idioma.json."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class NotPdfError(Exception):
+    """The downloaded content is not a PDF."""
+
+
+def failure_reason(exc: Exception) -> str:
+    """Translate an exception into the reason key shown to the user."""
+    if isinstance(exc, SourceError):
+        return exc.reason
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    # habanero raises RequestError(status, message)
+    if status is None and exc.args and isinstance(exc.args[0], int):
+        status = exc.args[0]
+    return "reason_rate_limit" if status == 429 else "reason_error"
 
 
 # =========================
@@ -99,6 +134,9 @@ class ArticleSearcherApp:
         self.results: list[dict] = []
         self.session = get_session(APP_EMAIL)
         self._busy = False
+        self._unreadable: dict[str, int] = {}
+        self._status: tuple[str, dict] = ("", {})
+        self._failures: dict[str, str] = {}
         self._rebuild_ui()
 
     # ------------------------------------------------------------------
@@ -108,8 +146,22 @@ class ArticleSearcherApp:
         return self.trans.get(self.lang, {}).get(key, key)
 
     def _set_lang(self, lang_code: str):
+        if self._busy:
+            # Rebuilding now would lose the progress bar and the busy state.
+            self.lang_var.set(self.lang)
+            return
+        entries = (self.entry_keyword, self.entry_year_from, self.entry_year_to, self.entry_author)
+        texts = [entry.get() for entry in entries]
+        sources = {key: var.get() for key, var in self.src_vars.items()}
         self.lang = lang_code
         self._rebuild_ui()
+        entries = (self.entry_keyword, self.entry_year_from, self.entry_year_to, self.entry_author)
+        for entry, text in zip(entries, texts):
+            entry.insert(0, text)
+        for key, value in sources.items():
+            self.src_vars[key].set(value)
+        self._fill_table()
+        self.status_var.set(self._status_text())
 
     # ------------------------------------------------------------------
     # UI construction
@@ -268,6 +320,9 @@ class ArticleSearcherApp:
 
         year_from = self.entry_year_from.get().strip() or None
         year_to = self.entry_year_to.get().strip() or None
+        if year_range_error(year_from, year_to):
+            messagebox.showwarning(self._tr("warning"), self._tr("invalid_year"))
+            return
         author_filter = self.entry_author.get().strip().lower()
         selected_sources = [k for k, v in self.src_vars.items() if v.get()]
 
@@ -295,28 +350,62 @@ class ArticleSearcherApp:
             "doaj": self.search_doaj,
         }
 
-        collected: list[dict] = []
-        for key in selected_sources:
-            func = searches.get(key)
-            if not func:
-                continue
+        def run_source(key):
             try:
-                data = func(query, year_from, year_to)
-            except Exception:
-                logger.exception("Erro inesperado em %s", key)
-                data = []
+                return searches[key](query, year_from, year_to), None
+            except Exception as exc:
+                logger.exception("Search failed in %s", key)
+                return [], failure_reason(exc)
+
+        # Each source is a different server, so all of them can run at once.
+        # map() keeps the order of the sources, which dedupe_results depends on.
+        self._unreadable = {}
+        keys = [key for key in selected_sources if key in searches]
+        with ThreadPoolExecutor(max_workers=len(searches)) as pool:
+            answers = list(pool.map(run_source, keys))
+
+        collected: list[dict] = []
+        failures: dict[str, str] = {}
+        for key, (data, reason) in zip(keys, answers):
+            if reason:
+                failures[key] = reason
             for article in data:
-                if author_filter and author_filter not in article["author"].lower():
+                if author_filter and not author_matches(article, author_filter):
                     continue
                 collected.append(article)
 
         collected = dedupe_results(collected)
         self._enrich_pdf_urls(collected)
-        self.root.after(0, self._on_search_done, collected)
+        self.root.after(0, self._on_search_done, collected, failures)
 
-    def _on_search_done(self, collected: list[dict]):
+    def _on_search_done(self, collected: list[dict], failures: dict[str, str]):
         """Back on the main thread: render results, log BibTeX, clear busy."""
         self.results = collected
+        self._failures = failures
+        self._status = ("status_results", {"count": len(collected)})
+        self._fill_table()
+        for item in self.results:
+            self._log_bibtex(item)
+        self._set_busy(False, self._status_text())
+
+    def _status_text(self) -> str:
+        """Result count plus the sources that failed, so a partial search is visible."""
+        key, values = self._status
+        if not key:
+            return ""
+        parts = [self._tr(key).format(**values)]
+        if self._failures:
+            names = ", ".join(
+                f"{self._tr(f'src_{src}')} ({self._tr(reason)})"
+                for src, reason in self._failures.items()
+            )
+            parts.append(self._tr("status_failed").format(sources=names))
+        unreadable = sum(self._unreadable.values())
+        if unreadable:
+            parts.append(self._tr("status_unreadable").format(count=unreadable))
+        return " | ".join(parts)
+
+    def _fill_table(self):
         for index, item in enumerate(self.results):
             self.table.insert(
                 "",
@@ -330,8 +419,6 @@ class ArticleSearcherApp:
                     "PDF" if item.get("pdf_url") else "",
                 ),
             )
-            self._log_bibtex(item)
-        self._set_busy(False, self._tr("status_results").format(count=len(self.results)))
 
     def _set_busy(self, busy: bool, message: str = ""):
         self._busy = busy
@@ -347,12 +434,20 @@ class ArticleSearcherApp:
 
     def _enrich_pdf_urls(self, articles: list[dict]):
         """Resolve missing PDFs via Unpaywall. Runs on the worker thread."""
-        for article in articles:
-            if article.get("pdf_url"):
-                continue
-            doi = clean_doi(article.get("doi"))
-            if doi:
-                article["pdf_url"] = self.resolve_unpaywall_pdf(doi)
+        # Crossref links are often paywalled: look for the open version first and
+        # keep the publisher link only when there is none.
+        pending = [
+            article
+            for article in articles
+            if clean_doi(article.get("doi"))
+            and (not article.get("pdf_url") or article.get("publisher_pdf"))
+        ]
+        with ThreadPoolExecutor(max_workers=UNPAYWALL_WORKERS) as pool:
+            urls = pool.map(lambda a: self.resolve_unpaywall_pdf(clean_doi(a["doi"])), pending)
+            for article, url in zip(pending, urls):
+                if url:
+                    article["pdf_url"] = url
+                    article["publisher_pdf"] = False
 
     def _log_bibtex(self, item: dict):
         """Log a single BibTeX-ish dump per result. Useful when debugging."""
@@ -373,7 +468,8 @@ class ArticleSearcherApp:
         if not path:
             return
         with open(path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=self.results[0].keys())
+            fields = [key for key in self.results[0] if key not in INTERNAL_FIELDS]
+            writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
             for row in self.results:
                 exported = dict(row)
@@ -390,11 +486,11 @@ class ArticleSearcherApp:
             return
         db = bibtexparser.bibdatabase.BibDatabase()
         db.entries = []
-        for item in self.results:
+        for item, bib_key in zip(self.results, unique_bib_keys(self.results)):
             entry = {
                 "ENTRYTYPE": "article",
-                "ID": generate_bib_key(item),
-                "author": item["author"],
+                "ID": bib_key,
+                "author": bibtex_authors(item),
                 "title": item["title"],
                 "year": str(item["year"] or ""),
                 "doi": clean_doi(item["doi"]),
@@ -441,19 +537,43 @@ class ArticleSearcherApp:
     def _download_worker(self, pdf_url: str, path: str):
         error: str | None = None
         try:
-            response = self.session.get(pdf_url, timeout=60, stream=True)
-            response.raise_for_status()
-            with open(path, "wb") as pdf_file:
-                for chunk in response.iter_content(chunk_size=8192):
-                    if chunk:
-                        pdf_file.write(chunk)
+            self._download_pdf(pdf_url, path)
+        except NotPdfError:
+            logger.warning("Content is not a PDF: %s", pdf_url)
+            error = self._tr("pdf_not_pdf")
         except Exception as exc:
             logger.exception("Failed to download PDF from %s", pdf_url)
             error = str(exc)
         self.root.after(0, self._on_download_done, error)
 
+    def _download_pdf(self, pdf_url: str, path: str):
+        """Download beside ``path`` and only replace it after a complete, real PDF."""
+        fd, partial = tempfile.mkstemp(suffix=".part", dir=os.path.dirname(os.path.abspath(path)))
+        try:
+            with os.fdopen(fd, "wb") as pdf_file:
+                response = self.session.get(pdf_url, timeout=60, stream=True)
+                response.raise_for_status()
+                head = b""
+                size = 0
+                for chunk in response.iter_content(chunk_size=8192):
+                    size += len(chunk)
+                    if len(head) < 1024:
+                        head += chunk
+                    pdf_file.write(chunk)
+            # The header may come after some junk, within the first 1024 bytes.
+            if b"%PDF-" not in head[:1024]:
+                raise NotPdfError(pdf_url)
+            expected = response.headers.get("Content-Length", "")
+            encoded = response.headers.get("Content-Encoding", "identity") != "identity"
+            if expected.isdigit() and not encoded and size < int(expected):
+                raise OSError(f"incomplete download: {size} of {expected} bytes")
+            os.replace(partial, path)
+        except BaseException:
+            Path(partial).unlink(missing_ok=True)
+            raise
+
     def _on_download_done(self, error: str | None):
-        self._set_busy(False, "")
+        self._set_busy(False, self._status_text())
         if error:
             messagebox.showerror(
                 self._tr("warning"), f"{self._tr('pdf_error')}: {error}"
@@ -463,7 +583,44 @@ class ArticleSearcherApp:
 
     # ------------------------------------------------------------------
     # Source-specific search methods
+    #
+    # They raise when the source fails: an empty list means "no results".
     # ------------------------------------------------------------------
+    def _request(self, method: str, url: str, **kwargs):
+        """HTTP call that waits and tries again (twice) on a rate limit."""
+        for wait in (1, 3, None):
+            resp = self.session.request(method, url, **kwargs)
+            if resp.status_code != 429 or wait is None:
+                break
+            retry_after = resp.headers.get("Retry-After", "")
+            if retry_after.isdigit():
+                wait = max(wait, int(retry_after))
+            if wait > MAX_RETRY_WAIT_S:
+                break
+            logger.warning("Rate-limited (HTTP 429) by %s; retrying in %ss", url, wait)
+            time.sleep(wait)
+        return resp
+
+    def _get_json(self, method: str, url: str, **kwargs) -> dict:
+        resp = self._request(method, url, **kwargs)
+        resp.raise_for_status()
+        return resp.json() or {}
+
+    def _convert(self, source: str, records, convert) -> list:
+        """Convert each record on its own, so one bad record does not drop the source."""
+        out = []
+        for record in records:
+            try:
+                article = convert(record)
+            except Exception:
+                logger.exception("%s: unreadable record skipped", source)
+                self._unreadable[source] = self._unreadable.get(source, 0) + 1
+                continue
+            if article:
+                out.append(article)
+        logger.info("%s: %d articles", source, len(out))
+        return out
+
     def search_crossref(self, query, year_from=None, year_to=None) -> list:
         logger.info("Crossref query=%r", query)
         cr = Crossref(timeout=60, mailto=APP_EMAIL)
@@ -472,145 +629,131 @@ class ArticleSearcherApp:
             filters["from-pub-date"] = f"{year_from}-01-01"
         if year_to:
             filters["until-pub-date"] = f"{year_to}-12-31"
-        try:
-            resp = cr.works(query=query, filter=filters, limit=DEFAULT_LIMIT)
-        except Exception:
-            logger.exception("Crossref error")
-            return []
-        items = resp["message"]["items"]
-        logger.info("Crossref: %d articles", len(items))
-        out = []
-        for item in items:
-            out.append(
-                build_article(
-                    title=first(item.get("title")),
-                    author=", ".join(a.get("family", "") for a in item.get("author", [])),
-                    doi=item.get("DOI", ""),
-                    year=crossref_year(item),
-                    url=item.get("URL", ""),
-                    source="Crossref",
-                    pdf_url=crossref_pdf_url(item),
-                )
+        resp = cr.works(query=query, filter=filters, limit=DEFAULT_LIMIT)
+
+        def convert(item):
+            return build_article(
+                title=first(item.get("title")),
+                authors=[
+                    person_name(a.get("family"), a.get("given"), a.get("name"))
+                    for a in item.get("author") or []
+                ],
+                doi=item.get("DOI"),
+                year=crossref_year(item),
+                url=item.get("URL"),
+                source="Crossref",
+                pdf_url=crossref_pdf_url(item),
+                publisher_pdf=True,
             )
-        return out
+
+        return self._convert("Crossref", (resp.get("message") or {}).get("items") or [], convert)
 
     def search_pubmed(self, query, year_from=None, year_to=None) -> list:
         logger.info("PubMed query=%r", query)
         pubmed = PubMed(tool="SearchArticle", email=APP_EMAIL)
-        out = []
-        try:
-            articles = pubmed.query(query, max_results=DEFAULT_LIMIT)
-            for article in articles:
-                year = article.publication_date.year if article.publication_date else None
-                if not year_matches(year, year_from, year_to):
-                    continue
-                authors = ", ".join(
-                    f"{a['lastname']} {a.get('firstname', '')}"
+        if year_from or year_to:
+            start = f"{year_from or 1800}/01/01"
+            end = f"{year_to or 3000}/12/31"
+            query = f'({query}) AND ("{start}"[Date - Publication] : "{end}"[Date - Publication])'
+
+        def convert(article):
+            # PubMed already applied the range. pymed's publication_date is the day the
+            # record entered PubMed, so prefer the year of the journal issue.
+            xml = getattr(article, "xml", None)
+            year = safe_year(xml.findtext(".//JournalIssue/PubDate/Year")) if xml is not None else None
+            if not year:
+                date = article.publication_date
+                year = safe_year(getattr(date, "year", None) or str(date or "")[:4])
+            pubmed_id = article.pubmed_id.split()[0] if article.pubmed_id else ""
+            return build_article(
+                title=article.title,
+                authors=[
+                    person_name(a.get("lastname"), a.get("firstname"))
                     if isinstance(a, dict)
                     else str(a)
-                    for a in article.authors
-                )
-                pubmed_id = article.pubmed_id.split()[0] if article.pubmed_id else ""
-                out.append(
-                    build_article(
-                        title=article.title or "",
-                        author=authors,
-                        doi=article.doi or "",
-                        year=year,
-                        url=f"https://pubmed.ncbi.nlm.nih.gov/{pubmed_id}/"
-                        if pubmed_id
-                        else "",
-                        source="PubMed",
-                    )
-                )
-        except Exception:
-            logger.exception("PubMed error")
-            return []
-        logger.info("PubMed: %d articles", len(out))
-        return out
+                    for a in article.authors or []
+                ],
+                doi=article.doi,
+                year=year,
+                url=f"https://pubmed.ncbi.nlm.nih.gov/{pubmed_id}/" if pubmed_id else "",
+                source="PubMed",
+            )
+
+        return self._convert("PubMed", pubmed.query(query, max_results=DEFAULT_LIMIT), convert)
 
     def search_semantic(self, query, year_from=None, year_to=None) -> list:
         logger.info("Semantic Scholar query=%r", query)
-        url = "https://api.semanticscholar.org/graph/v1/paper/search"
         params = {
             "query": query,
             "limit": DEFAULT_LIMIT,
             "fields": "title,authors,year,url,externalIds,openAccessPdf",
         }
+        if year_from or year_to:
+            params["year"] = f"{year_from or ''}-{year_to or ''}"
         headers = {}
         if SEMANTIC_SCHOLAR_API_KEY:
             headers["x-api-key"] = SEMANTIC_SCHOLAR_API_KEY
-        try:
-            resp = self.session.get(url, params=params, headers=headers, timeout=30)
-            if resp.status_code == 429:
-                logger.warning("Semantic Scholar rate-limited (HTTP 429)")
-                return []
-            resp.raise_for_status()
-            data = resp.json().get("data", [])
-        except Exception:
-            logger.exception("Semantic Scholar error")
-            return []
-        out = []
-        for paper in data:
+        data = self._get_json(
+            "GET",
+            "https://api.semanticscholar.org/graph/v1/paper/search",
+            params=params,
+            headers=headers,
+            timeout=30,
+        )
+
+        def convert(paper):
             year = paper.get("year")
             if not year_matches(year, year_from, year_to):
-                continue
-            pdf = paper.get("openAccessPdf") or {}
-            out.append(
-                build_article(
-                    title=paper.get("title", ""),
-                    author=", ".join(a.get("name", "") for a in paper.get("authors", [])),
-                    doi=paper.get("externalIds", {}).get("DOI", ""),
-                    year=year,
-                    url=paper.get("url", ""),
-                    source="Semantic Scholar",
-                    pdf_url=pdf.get("url", ""),
-                )
+                return None
+            return build_article(
+                title=paper.get("title"),
+                authors=[person_name(name=a.get("name")) for a in paper.get("authors") or []],
+                doi=(paper.get("externalIds") or {}).get("DOI"),
+                year=year,
+                url=paper.get("url"),
+                source="Semantic Scholar",
+                pdf_url=(paper.get("openAccessPdf") or {}).get("url"),
             )
-        logger.info("Semantic Scholar: %d articles", len(out))
-        return out
+
+        return self._convert("Semantic Scholar", data.get("data") or [], convert)
 
     def search_arxiv(self, query, year_from=None, year_to=None) -> list:
         logger.info("arXiv query=%r", query)
+        search_query = f"all:{query}"
+        if year_from or year_to:
+            start = f"{year_from or 1900}01010000"
+            end = f"{year_to or 2999}12312359"
+            search_query = f"({search_query}) AND submittedDate:[{start} TO {end}]"
         params = {
-            "search_query": f"all:{query}",
+            "search_query": search_query,
             "start": 0,
             "max_results": DEFAULT_LIMIT,
             "sortBy": "relevance",
             "sortOrder": "descending",
         }
-        try:
-            resp = self.session.get("https://export.arxiv.org/api/query", params=params, timeout=30)
-            resp.raise_for_status()
-            root = ElementTree.fromstring(resp.content)
-        except Exception:
-            logger.exception("arXiv error")
-            return []
+        resp = self._request("GET", "https://export.arxiv.org/api/query", params=params, timeout=30)
+        resp.raise_for_status()
+        root = ElementTree.fromstring(resp.content)
         ns = {"atom": "http://www.w3.org/2005/Atom"}
-        entries = []
-        for item in root.findall("atom:entry", ns):
-            title = item.find("atom:title", ns).text.strip().replace("\n", " ")
-            authors = [
-                author.find("atom:name", ns).text
-                for author in item.findall("atom:author", ns)
-            ]
-            published = item.find("atom:published", ns).text[:4]
+
+        def convert(item):
+            published = item.findtext("atom:published", "", ns)[:4]
             if not year_matches(published, year_from, year_to):
-                continue
-            article_url = item.find("atom:id", ns).text
-            pdf_url = article_url.replace("/abs/", "/pdf/") + ".pdf"
-            entries.append(
-                build_article(
-                    title=title,
-                    author=", ".join(authors),
-                    year=published,
-                    url=article_url,
-                    source="arXiv",
-                    pdf_url=pdf_url,
-                )
+                return None
+            article_url = item.findtext("atom:id", "", ns)
+            return build_article(
+                title=" ".join(item.findtext("atom:title", "", ns).split()),
+                authors=[
+                    person_name(name=author.findtext("atom:name", "", ns))
+                    for author in item.findall("atom:author", ns)
+                ],
+                year=published,
+                url=article_url,
+                source="arXiv",
+                pdf_url=article_url.replace("/abs/", "/pdf/") + ".pdf" if article_url else "",
             )
-        logger.info("arXiv: %d articles", len(entries))
-        return entries
+
+        return self._convert("arXiv", root.findall("atom:entry", ns), convert)
 
     def search_openalex(self, query, year_from=None, year_to=None) -> list:
         logger.info("OpenAlex query=%r", query)
@@ -626,157 +769,145 @@ class ArticleSearcherApp:
         }
         if filters:
             params["filter"] = ",".join(filters)
-        try:
-            resp = self.session.get("https://api.openalex.org/works", params=params, timeout=30)
-            resp.raise_for_status()
-            data = resp.json().get("results", [])
-        except Exception:
-            logger.exception("OpenAlex error")
-            return []
-        out = []
-        for work in data:
-            best_oa = work.get("best_oa_location") or {}
-            authors = ", ".join(
-                item.get("author", {}).get("display_name", "")
-                for item in work.get("authorships", [])
+        data = self._get_json("GET", "https://api.openalex.org/works", params=params, timeout=30)
+
+        def convert(work):
+            return build_article(
+                title=work.get("display_name"),
+                authors=[
+                    person_name(name=(item.get("author") or {}).get("display_name"))
+                    for item in work.get("authorships") or []
+                ],
+                doi=work.get("doi"),
+                year=work.get("publication_year"),
+                url=(work.get("primary_location") or {}).get("landing_page_url") or work.get("id"),
+                source="OpenAlex",
+                pdf_url=(work.get("best_oa_location") or {}).get("pdf_url"),
             )
-            out.append(
-                build_article(
-                    title=work.get("display_name", ""),
-                    author=authors,
-                    doi=work.get("doi", ""),
-                    year=work.get("publication_year"),
-                    url=work.get("primary_location", {}).get("landing_page_url")
-                    or work.get("id", ""),
-                    source="OpenAlex",
-                    pdf_url=best_oa.get("pdf_url", ""),
-                )
-            )
-        logger.info("OpenAlex: %d articles", len(out))
-        return out
+
+        return self._convert("OpenAlex", data.get("results") or [], convert)
 
     def search_europepmc(self, query, year_from=None, year_to=None) -> list:
         logger.info("Europe PMC query=%r", query)
-        parts = [query]
         if year_from or year_to:
             start = year_from or "1800"
             end = year_to or "3000"
-            parts.append(f"FIRST_PDATE:[{start}-01-01 TO {end}-12-31]")
+            # Without parentheses, an OR in the query would escape the date filter.
+            query = f"({query}) AND FIRST_PDATE:[{start}-01-01 TO {end}-12-31]"
         params = {
-            "query": " AND ".join(parts),
+            "query": query,
             "format": "json",
             "pageSize": DEFAULT_LIMIT,
             "resultType": "core",
         }
-        try:
-            resp = self.session.get(
-                "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                params=params,
-                timeout=30,
-            )
-            resp.raise_for_status()
-            data = resp.json().get("resultList", {}).get("result", [])
-        except Exception:
-            logger.exception("Europe PMC error")
-            return []
-        out = []
-        for item in data:
-            links = item.get("fullTextUrlList", {}).get("fullTextUrl", [])
-            pdf_url = first_pdf_link(links)
-            pmcid = item.get("pmcid", "")
+        data = self._get_json(
+            "GET",
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            params=params,
+            timeout=30,
+        )
+
+        def convert(item):
+            links = (item.get("fullTextUrlList") or {}).get("fullTextUrl")
+            pmcid = item.get("pmcid") or ""
             article_url = (
                 f"https://europepmc.org/article/PMC/{pmcid.removeprefix('PMC')}"
                 if pmcid
-                else item.get("doi", "")
+                else item.get("doi")
             )
-            out.append(
-                build_article(
-                    title=item.get("title", ""),
-                    author=item.get("authorString", ""),
-                    doi=item.get("doi", ""),
-                    year=item.get("pubYear", ""),
-                    url=article_url,
-                    source="Europe PMC",
-                    pdf_url=pdf_url,
+            authors = [
+                person_name(
+                    a.get("lastName"),
+                    a.get("firstName") or a.get("initials"),
+                    a.get("fullName") or a.get("collectiveName"),
                 )
+                for a in (item.get("authorList") or {}).get("author") or []
+            ]
+            if not authors:
+                # "Silva J, Souza AB." -> "Silva, J", "Souza, AB"
+                names = (item.get("authorString") or "").rstrip(". ").split(", ")
+                authors = [", ".join(name.rsplit(" ", 1)) for name in names]
+            return build_article(
+                title=item.get("title"),
+                authors=authors,
+                doi=item.get("doi"),
+                year=item.get("pubYear"),
+                url=article_url,
+                source="Europe PMC",
+                pdf_url=first_pdf_link(links),
             )
-        logger.info("Europe PMC: %d articles", len(out))
-        return out
+
+        records = (data.get("resultList") or {}).get("result") or []
+        return self._convert("Europe PMC", records, convert)
 
     def search_core(self, query, year_from=None, year_to=None) -> list:
         logger.info("CORE query=%r", query)
         if not CORE_API_KEY:
-            logger.info("CORE skipped: CORE_API_KEY not set.")
-            return []
-        url = "https://api.core.ac.uk/v3/search/works"
-        payload = {"q": query, "limit": DEFAULT_LIMIT, "offset": 0}
-        headers = {"Authorization": f"Bearer {CORE_API_KEY}"}
-        try:
-            resp = self.session.post(url, json=payload, headers=headers, timeout=30)
-            resp.raise_for_status()
-            data = resp.json().get("results", [])
-        except Exception:
-            logger.exception("CORE error")
-            return []
-        out = []
-        for item in data:
-            year = safe_year(item.get("yearPublished") or item.get("publishedDate", "")[:4])
+            raise SourceError("reason_no_key")
+        # The year is filtered here, so ask for more records when there is a range.
+        limit = 100 if year_from or year_to else DEFAULT_LIMIT
+        data = self._get_json(
+            "POST",
+            "https://api.core.ac.uk/v3/search/works",
+            json={"q": query, "limit": limit, "offset": 0},
+            headers={"Authorization": f"Bearer {CORE_API_KEY}"},
+            timeout=30,
+        )
+
+        def convert(item):
+            year = safe_year(item.get("yearPublished") or (item.get("publishedDate") or "")[:4])
             if not year_matches(year, year_from, year_to):
-                continue
-            download_url = item.get("downloadUrl") or item.get("fullTextLink", "")
-            out.append(
-                build_article(
-                    title=item.get("title", ""),
-                    author=", ".join(item.get("authors") or []),
-                    doi=item.get("doi", ""),
-                    year=year,
-                    url=item.get("sourceFulltextUrls", [""])[0]
-                    if item.get("sourceFulltextUrls")
-                    else item.get("repositoryDocument", {}).get("url", ""),
-                    source="CORE",
-                    pdf_url=download_url if str(download_url).lower().endswith(".pdf") else "",
-                )
+                return None
+            download_url = item.get("downloadUrl") or item.get("fullTextLink") or ""
+            return build_article(
+                title=item.get("title"),
+                authors=[
+                    person_name(name=a.get("name") if isinstance(a, dict) else a)
+                    for a in item.get("authors") or []
+                ],
+                doi=item.get("doi"),
+                year=year,
+                url=first(item.get("sourceFulltextUrls"))
+                or (item.get("repositoryDocument") or {}).get("url"),
+                source="CORE",
+                pdf_url=download_url if str(download_url).lower().endswith(".pdf") else "",
             )
-        logger.info("CORE: %d articles", len(out))
-        return out
+
+        return self._convert("CORE", data.get("results") or [], convert)[:DEFAULT_LIMIT]
 
     def search_doaj(self, query, year_from=None, year_to=None) -> list:
         logger.info("DOAJ query=%r", query)
-        url = f"https://doaj.org/api/search/articles/{quote(query)}"
-        params = {"pageSize": DEFAULT_LIMIT}
-        try:
-            resp = self.session.get(url, params=params, timeout=30)
-            resp.raise_for_status()
-            data = resp.json().get("results", [])
-        except Exception:
-            logger.exception("DOAJ error")
-            return []
-        out = []
-        for record in data:
-            bibjson = record.get("bibjson", {})
+        if year_from or year_to:
+            query = f"({query}) AND bibjson.year:[{year_from or 1800} TO {year_to or 3000}]"
+        data = self._get_json(
+            "GET",
+            f"https://doaj.org/api/search/articles/{quote(query)}",
+            params={"pageSize": DEFAULT_LIMIT},
+            timeout=30,
+        )
+
+        def convert(record):
+            bibjson = record.get("bibjson") or {}
             year = safe_year(bibjson.get("year"))
             if not year_matches(year, year_from, year_to):
-                continue
-            links = bibjson.get("link", [])
-            pdf_url = first_pdf_link(links)
-            article_url = first([link.get("url") for link in links if link.get("url")])
-            out.append(
-                build_article(
-                    title=bibjson.get("title", ""),
-                    author=", ".join(a.get("name", "") for a in bibjson.get("author", [])),
-                    doi=identifier_value(bibjson.get("identifier", []), "doi"),
-                    year=year,
-                    url=article_url,
-                    source="DOAJ",
-                    pdf_url=pdf_url,
-                )
+                return None
+            links = bibjson.get("link") or []
+            return build_article(
+                title=bibjson.get("title"),
+                authors=[person_name(name=a.get("name")) for a in bibjson.get("author") or []],
+                doi=identifier_value(bibjson.get("identifier"), "doi"),
+                year=year,
+                url=first([link.get("url") for link in links if link.get("url")]),
+                source="DOAJ",
+                pdf_url=first_pdf_link(links),
             )
-        logger.info("DOAJ: %d articles", len(out))
-        return out
+
+        return self._convert("DOAJ", data.get("results") or [], convert)
 
     def resolve_unpaywall_pdf(self, doi: str) -> str:
         try:
-            resp = self.session.get(
+            resp = self._request(
+                "GET",
                 f"https://api.unpaywall.org/v2/{doi}",
                 params={"email": APP_EMAIL},
                 timeout=20,

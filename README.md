@@ -17,11 +17,12 @@ Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, interv
 
 - Busca em **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** e (opcional) **CORE**.
 - Resolução adicional de PDF open access via **Unpaywall** quando há DOI.
-- Download de PDF open access selecionado.
+- Download de PDF open access selecionado. O arquivo só é gravado se o conteúdo for mesmo um PDF completo.
 - Interface multilíngue PT/EN via `idioma.json`.
-- Filtros por palavra-chave, ano inicial, ano final e autor.
+- Filtros por palavra-chave, ano inicial, ano final e autor. O intervalo de anos vai na consulta de cada base (na CORE, o filtro é feito sobre até 100 registros recebidos).
+- Fontes que não responderam aparecem no rodapé como **BUSCA INCOMPLETA**, com o motivo; limite de uso (HTTP 429) é tentado de novo antes.
 - Tabela ordenável.
-- Exportação `.csv` e `.bib` (BibTeX).
+- Exportação `.csv` e `.bib` (BibTeX), com autores separados por ` and ` e chaves sem repetição (`Silva2020Deep`, `Silva2020Deepa`).
 - **Busca e download em threads**: barra de progresso indeterminada + status no rodapé; UI nunca congela.
 - Logging em `search_article.log` para diagnóstico.
 
@@ -89,12 +90,12 @@ pip install pytest
 pytest
 ```
 
-Os testes em `tests/test_helpers.py` cobrem os parsers puros e os helpers de dedupe/normalização (48 testes na release v1.1.0).
+Os testes em `tests/test_helpers.py` cobrem os parsers puros e os helpers de dedupe/normalização; `tests/test_search_app.py` cobre busca, exportação, download e troca de idioma com respostas simuladas, sem acesso à rede.
 
 ### Observações técnicas
 
 - E-mail enviado às APIs e como `User-Agent`: `anselmo.janio@gmail.com`. O `User-Agent` é `SearchArticle/<versão> (mailto:...)`.
-- Buscas dependem de APIs públicas e podem falhar por limite de taxa, indisponibilidade ou ausência de internet. Todas as falhas são logadas; a busca segue com as fontes que responderam.
+- Buscas dependem de APIs públicas e podem falhar por limite de taxa, indisponibilidade ou ausência de internet. Todas as falhas são logadas e mostradas no rodapé; a busca segue com as fontes que responderam.
 - Registros sem DOI são aceitos, mas a resolução via Unpaywall só funciona com DOI.
 - Logs ficam em `search_article.log` ao lado do script.
 - Python 3.10+.
@@ -115,11 +116,12 @@ Tkinter GUI to search scientific articles by keyword, year range and author. Res
 
 - Search in **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** and (optional) **CORE**.
 - Open-access PDF resolution via **Unpaywall** when a DOI is available.
-- PDF download for the selected article.
+- PDF download for the selected article. The file is only saved when the content is a complete PDF.
 - Multilingual UI (PT/EN) via `idioma.json`.
-- Filters by keyword, start year, end year and author.
+- Filters by keyword, start year, end year and author. The year range is sent in each source's query (for CORE, up to 100 received records are filtered locally).
+- Sources that did not answer are shown in the footer as **INCOMPLETE SEARCH**, with the reason; rate limits (HTTP 429) are retried first.
 - Sortable results table.
-- CSV and BibTeX export.
+- CSV and BibTeX export, with authors joined by ` and ` and unique keys (`Silva2020Deep`, `Silva2020Deepa`).
 - **Threaded search and download**: indeterminate progress bar + status in the footer; UI never freezes.
 - Logging to `search_article.log` for diagnostics.
 
@@ -187,12 +189,12 @@ pip install pytest
 pytest
 ```
 
-Tests in `tests/test_helpers.py` cover the pure parsers and the dedupe/normalization helpers (48 tests passing on v1.1.0).
+Tests in `tests/test_helpers.py` cover the pure parsers and the dedupe/normalization helpers; `tests/test_search_app.py` covers search, export, download and language change with simulated answers, without network access.
 
 ### Technical notes
 
 - API email and `User-Agent` value: `anselmo.janio@gmail.com`. `User-Agent` format: `SearchArticle/<version> (mailto:...)`.
-- Searches depend on public APIs and may fail due to rate limits, downtime or lack of internet. All failures are logged; the search continues with whichever sources answered.
+- Searches depend on public APIs and may fail due to rate limits, downtime or lack of internet. All failures are logged and shown in the footer; the search continues with whichever sources answered.
 - Records without a DOI are accepted, but Unpaywall resolution only works when there is a DOI.
 - Logs are written to `search_article.log` next to the script.
 - Python 3.10+.

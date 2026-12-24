@@ -29,16 +29,23 @@
     "warning": "Aviso",
     "missing_query": "Informe uma palavra-chave para buscar.",
     "no_data": "Nenhum dado para exportar.",
+    "invalid_year": "Ano inválido. Use quatro dígitos, com o ano inicial menor ou igual ao final.",
     "select_article": "Selecione um artigo na tabela.",
     "pdf_unavailable": "Este artigo não possui PDF open access disponível nas fontes consultadas.",
     "pdf_error": "Erro ao baixar PDF",
+    "pdf_not_pdf": "o endereço não devolveu um PDF (provável página de acesso do editor). Nada foi salvo.",
     "success": "Sucesso",
     "csv_saved": "CSV salvo.",
     "bib_saved": "BibTeX salvo.",
     "pdf_saved": "PDF salvo.",
     "status_searching": "Buscando artigos...",
     "status_downloading": "Baixando PDF...",
-    "status_results": "{count} resultado(s)"
+    "status_results": "{count} resultado(s)",
+    "status_failed": "BUSCA INCOMPLETA, sem resposta de: {sources}",
+    "status_unreadable": "{count} registro(s) ilegível(is) ignorado(s)",
+    "reason_rate_limit": "limite de uso",
+    "reason_no_key": "falta a chave CORE_API_KEY",
+    "reason_error": "erro de rede ou de resposta"
   },
   "en": {
     "menu_file": "File",
@@ -70,15 +77,22 @@
     "warning": "Warning",
     "missing_query": "Enter a keyword before searching.",
     "no_data": "No data to export.",
+    "invalid_year": "Invalid year. Use four digits, with the start year not after the end year.",
     "select_article": "Select an article in the table.",
     "pdf_unavailable": "This article has no open-access PDF available in the consulted sources.",
     "pdf_error": "Error downloading PDF",
+    "pdf_not_pdf": "the address did not return a PDF (probably a publisher access page). Nothing was saved.",
     "success": "Success",
     "csv_saved": "CSV saved.",
     "bib_saved": "BibTeX saved.",
     "pdf_saved": "PDF saved.",
     "status_searching": "Searching articles...",
     "status_downloading": "Downloading PDF...",
-    "status_results": "{count} result(s)"
+    "status_results": "{count} result(s)",
+    "status_failed": "INCOMPLETE SEARCH, no answer from: {sources}",
+    "status_unreadable": "{count} unreadable record(s) skipped",
+    "reason_rate_limit": "rate limit",
+    "reason_no_key": "CORE_API_KEY is missing",
+    "reason_error": "network or response error"
   }
 }

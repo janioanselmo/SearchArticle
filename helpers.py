@@ -59,16 +59,74 @@ def year_matches(year, year_from=None, year_to=None) -> bool:
     return True
 
 
+def year_range_error(year_from, year_to) -> bool:
+    """True when a filled year field is not a 4-digit year or the range is inverted."""
+    years = []
+    for value in (year_from, year_to):
+        if not value:
+            continue
+        if not re.fullmatch(r"[0-9]{4}", str(value)):
+            return True
+        years.append(int(value))
+    return len(years) == 2 and years[0] > years[1]
+
+
+def person_name(family="", given="", name="") -> str:
+    """BibTeX name: ``Family, Given`` when split, else the display name as it came."""
+    family, given = str(family or "").strip(), str(given or "").strip()
+    if family and given:
+        return f"{family}, {given}"
+    return family or given or str(name or "").strip()
+
+
+def display_name(name: str) -> str:
+    """``Family, Given`` -> ``Given Family`` for the table and the CSV."""
+    family, comma, given = name.partition(",")
+    return f"{given.strip()} {family.strip()}" if comma else name
+
+
+def bibtex_authors(article: dict) -> str:
+    """Join authors with `` and ``, the only separator BibTeX understands."""
+    names = article.get("authors")
+    if names is None:
+        return article.get("author", "")
+    # A name holding " and " (an institution) must be braced to stay a single author.
+    return " and ".join(f"{{{n}}}" if re.search(r"\sand\s", n, re.I) else n for n in names)
+
+
+def author_matches(article: dict, wanted: str) -> bool:
+    """Case-insensitive author filter, accepting both name orders."""
+    names = [n.replace(",", "") for n in article.get("authors") or []]
+    return wanted in "\n".join([article.get("author", ""), *names]).lower()
+
+
 def generate_bib_key(entry: dict) -> str:
     """BibTeX key from author last name, year and first title word."""
-    author_field = entry.get("author", "")
-    last_author = (
-        author_field.split(",")[0].split()[-1] if author_field else "Author"
-    )
+    if entry.get("authors"):
+        family, comma, _given = entry["authors"][0].partition(",")
+        last_author = family if comma else (family.split() or ["Author"])[-1]
+    else:
+        author_words = (entry.get("author") or "").split(",")[0].split()
+        last_author = author_words[-1] if author_words else "Author"
     year = entry.get("year") or ""
     title_field = entry.get("title") or ""
     first_word = title_field.split()[0] if title_field.split() else "Untitled"
     return re.sub(r"\W+", "", f"{last_author}{year}{first_word}")
+
+
+def unique_bib_keys(entries: list[dict]) -> list[str]:
+    """One key per entry; repeated keys get a, b, c... after the first one."""
+    used: set[str] = set()
+    keys = []
+    for entry in entries:
+        base = key = generate_bib_key(entry)
+        n = 0
+        while key.lower() in used:
+            n += 1
+            key = f"{base}{chr(96 + n)}" if n <= 26 else f"{base}{n}"
+        used.add(key.lower())
+        keys.append(key)
+    return keys
 
 
 def safe_pdf_filename(article: dict) -> str:
@@ -106,11 +164,22 @@ def build_article(
     url: str = "",
     source: str = "",
     pdf_url: str = "",
+    authors: Optional[list] = None,
+    publisher_pdf: bool = False,
 ) -> dict:
-    """Normalize a search result into the shape used across the app."""
+    """Normalize a search result into the shape used across the app.
+
+    ``authors`` is the list used by BibTeX (see :func:`person_name`); ``author`` is
+    only the display text. ``publisher_pdf`` marks a PDF link that may be paywalled.
+    """
+    if authors is not None:
+        authors = [name for name in authors if name]
+        author = ", ".join(display_name(name) for name in authors)
     return {
         "title": title or "",
         "author": author or "",
+        "authors": authors,
+        "publisher_pdf": publisher_pdf,
         "doi": clean_doi(doi),
         "year": year or "",
         "url": url or "",
@@ -132,7 +201,7 @@ def crossref_year(item: dict):
     now explicit on the first element of the first parts entry.
     """
     for key in ("published-print", "published-online", "published"):
-        parts = item.get(key, {}).get("date-parts") or []
+        parts = (item.get(key) or {}).get("date-parts") or []
         if parts and parts[0] and parts[0][0] is not None:
             return parts[0][0]
     return ""
@@ -142,7 +211,7 @@ def crossref_pdf_url(item: dict) -> str:
     """First entry in Crossref's ``link`` array that looks like a PDF."""
     for link in item.get("link", []) or []:
         content_type = (link.get("content-type") or "").lower()
-        url = link.get("URL", "")
+        url = link.get("URL") or ""
         if "pdf" in content_type or url.lower().endswith(".pdf"):
             return url
     return ""
@@ -155,7 +224,7 @@ def first_pdf_link(links: list) -> str:
     ``type``, ``contentType``), so we check them all.
     """
     for link in links or []:
-        url = link.get("url", "")
+        url = link.get("url") or ""
         document_style = (
             link.get("documentStyle")
             or link.get("type")
@@ -170,6 +239,6 @@ def first_pdf_link(links: list) -> str:
 def identifier_value(identifiers: list, identifier_type: str) -> str:
     """Return the identifier whose ``type`` matches (case-insensitive)."""
     for identifier in identifiers or []:
-        if identifier.get("type", "").lower() == identifier_type:
-            return identifier.get("id", "")
+        if (identifier.get("type") or "").lower() == identifier_type:
+            return identifier.get("id") or ""
     return ""
