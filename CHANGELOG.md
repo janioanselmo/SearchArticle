@@ -14,6 +14,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 - Base que falha aparece no rodapé, com o motivo, em vez de parecer "zero resultados".
 - CORE funciona sem chave, com limite de uso menor, e já vem marcada.
 - HTTPS conferido com os certificados do sistema (`truststore`): antivírus que inspeciona o tráfego não derruba mais as buscas.
+- Europe PMC, PubMed e Crossref não mostram mais artigos fora do período pedido.
+- O e-mail do autor saiu do código: cada usuário informa o seu em `SEARCH_ARTICLE_EMAIL` (opcional). **Sem ele, o Unpaywall não é consultado.**
 - Filtro de ano enviado às bases, consultas em paralelo e BibTeX com autores e chaves válidos.
 
 ### 🇺🇸 English
@@ -21,6 +23,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 - A source that fails is shown in the status bar with the reason, instead of looking like "zero results".
 - CORE works without a key, with a lower rate limit, and starts checked.
 - HTTPS checked with the system certificates (`truststore`): an antivirus that inspects the traffic no longer breaks the searches.
+- Europe PMC, PubMed and Crossref no longer show articles outside the requested period.
+- The author's email was removed from the code: each user sets their own in `SEARCH_ARTICLE_EMAIL` (optional). **Without it, Unpaywall is not queried.**
 - Year filter sent to the sources, parallel queries, and BibTeX with valid authors and keys.
 
 ## [v1.1.0] — 2026-05-17 — Threading, logging, testes e limpeza / Threading, logging, tests and cleanup

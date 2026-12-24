@@ -64,7 +64,8 @@ from http_client import get_session  # noqa: E402
 # =========================
 # CONFIG
 # =========================
-APP_EMAIL = "anselmo.janio@gmail.com"
+# Optional contact sent to the sources; Unpaywall only answers when there is one.
+APP_EMAIL = os.getenv("SEARCH_ARTICLE_EMAIL", "").strip()
 CORE_API_KEY = os.getenv("CORE_API_KEY", "")
 SEMANTIC_SCHOLAR_API_KEY = os.getenv("SEMANTIC_SCHOLAR_API_KEY", "")
 
@@ -142,6 +143,7 @@ class ArticleSearcherApp:
         self.session = get_session(APP_EMAIL)
         self._busy = False
         self._unreadable: dict[str, int] = {}
+        self._unpaywall_skipped = False
         self._status: tuple[str, dict] = ("", {})
         self._failures: dict[str, str] = {}
         self._rebuild_ui()
@@ -410,6 +412,8 @@ class ArticleSearcherApp:
         unreadable = sum(self._unreadable.values())
         if unreadable:
             parts.append(self._tr("status_unreadable").format(count=unreadable))
+        if self._unpaywall_skipped:
+            parts.append(self._tr("status_no_email"))
         return " | ".join(parts)
 
     def _fill_table(self):
@@ -449,6 +453,9 @@ class ArticleSearcherApp:
             if clean_doi(article.get("doi"))
             and (not article.get("pdf_url") or article.get("publisher_pdf"))
         ]
+        self._unpaywall_skipped = bool(pending) and not APP_EMAIL
+        if self._unpaywall_skipped:
+            return
         with ThreadPoolExecutor(max_workers=UNPAYWALL_WORKERS) as pool:
             urls = pool.map(lambda a: self.resolve_unpaywall_pdf(clean_doi(a["doi"])), pending)
             for article, url in zip(pending, urls):
@@ -630,15 +637,20 @@ class ArticleSearcherApp:
 
     def search_crossref(self, query, year_from=None, year_to=None) -> list:
         logger.info("Crossref query=%r", query)
-        cr = Crossref(timeout=60, mailto=APP_EMAIL)
+        cr = Crossref(timeout=60, mailto=APP_EMAIL or None)
         filters = {}
         if year_from:
             filters["from-pub-date"] = f"{year_from}-01-01"
         if year_to:
             filters["until-pub-date"] = f"{year_to}-12-31"
-        resp = cr.works(query=query, filter=filters, limit=DEFAULT_LIMIT)
+        # Crossref filters by the first date, which may be the year before the one shown.
+        limit = 2 * DEFAULT_LIMIT if filters else DEFAULT_LIMIT
+        resp = cr.works(query=query, filter=filters, limit=limit)
 
         def convert(item):
+            year = crossref_year(item)
+            if not year_matches(year, year_from, year_to):
+                return None
             return build_article(
                 title=first(item.get("title")),
                 authors=[
@@ -646,14 +658,15 @@ class ArticleSearcherApp:
                     for a in item.get("author") or []
                 ],
                 doi=item.get("DOI"),
-                year=crossref_year(item),
+                year=year,
                 url=item.get("URL"),
                 source="Crossref",
                 pdf_url=crossref_pdf_url(item),
                 publisher_pdf=True,
             )
 
-        return self._convert("Crossref", (resp.get("message") or {}).get("items") or [], convert)
+        items = (resp.get("message") or {}).get("items") or []
+        return self._convert("Crossref", items, convert)[:DEFAULT_LIMIT]
 
     def search_pubmed(self, query, year_from=None, year_to=None) -> list:
         logger.info("PubMed query=%r", query)
@@ -662,15 +675,20 @@ class ArticleSearcherApp:
             start = f"{year_from or 1800}/01/01"
             end = f"{year_to or 3000}/12/31"
             query = f'({query}) AND ("{start}"[Date - Publication] : "{end}"[Date - Publication])'
+        # PubMed also accepts the online date, which may be a year before the issue. The
+        # year shown is filtered below, so ask for more records when there is a range.
+        limit = 100 if year_from or year_to else DEFAULT_LIMIT
 
         def convert(article):
-            # PubMed already applied the range. pymed's publication_date is the day the
-            # record entered PubMed, so prefer the year of the journal issue.
+            # pymed's publication_date is the day the record entered PubMed, so prefer
+            # the year of the journal issue.
             xml = getattr(article, "xml", None)
             year = safe_year(xml.findtext(".//JournalIssue/PubDate/Year")) if xml is not None else None
             if not year:
                 date = article.publication_date
                 year = safe_year(getattr(date, "year", None) or str(date or "")[:4])
+            if not year_matches(year, year_from, year_to):
+                return None
             pubmed_id = article.pubmed_id.split()[0] if article.pubmed_id else ""
             return build_article(
                 title=article.title,
@@ -686,7 +704,8 @@ class ArticleSearcherApp:
                 source="PubMed",
             )
 
-        return self._convert("PubMed", pubmed.query(query, max_results=DEFAULT_LIMIT), convert)
+        records = pubmed.query(query, max_results=limit)
+        return self._convert("PubMed", records, convert)[:DEFAULT_LIMIT]
 
     def search_semantic(self, query, year_from=None, year_to=None) -> list:
         logger.info("Semantic Scholar query=%r", query)
@@ -772,8 +791,9 @@ class ArticleSearcherApp:
         params = {
             "search": query,
             "per-page": DEFAULT_LIMIT,
-            "mailto": APP_EMAIL,
         }
+        if APP_EMAIL:
+            params["mailto"] = APP_EMAIL
         if filters:
             params["filter"] = ",".join(filters)
         data = self._get_json("GET", "https://api.openalex.org/works", params=params, timeout=30)
@@ -797,10 +817,9 @@ class ArticleSearcherApp:
     def search_europepmc(self, query, year_from=None, year_to=None) -> list:
         logger.info("Europe PMC query=%r", query)
         if year_from or year_to:
-            start = year_from or "1800"
-            end = year_to or "3000"
+            # PUB_YEAR is the year shown in the table; FIRST_PDATE may be the year before.
             # Without parentheses, an OR in the query would escape the date filter.
-            query = f"({query}) AND FIRST_PDATE:[{start}-01-01 TO {end}-12-31]"
+            query = f"({query}) AND PUB_YEAR:[{year_from or 1800} TO {year_to or 3000}]"
         params = {
             "query": query,
             "format": "json",

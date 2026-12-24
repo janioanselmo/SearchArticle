@@ -23,7 +23,8 @@ _session: Optional[requests.Session] = None
 
 
 def build_user_agent(email: str) -> str:
-    return f"SearchArticle/{APP_VERSION} (mailto:{email})"
+    contact = f" (mailto:{email})" if email else ""
+    return f"SearchArticle/{APP_VERSION}{contact}"
 
 
 def get_session(email: str) -> requests.Session:
@@ -32,5 +33,5 @@ def get_session(email: str) -> requests.Session:
     if _session is None:
         _session = requests.Session()
         _session.headers.update({"User-Agent": build_user_agent(email)})
-        logger.debug("Initialized HTTP session for %s", email)
+        logger.debug("Initialized HTTP session")
     return _session

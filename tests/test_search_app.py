@@ -17,6 +17,7 @@ import requests
 _file_handler = logging.FileHandler
 logging.FileHandler = lambda *a, **k: logging.NullHandler()
 import searchArticle as sa  # noqa: E402
+from http_client import APP_VERSION, build_user_agent  # noqa: E402
 
 logging.FileHandler = _file_handler
 
@@ -75,6 +76,7 @@ def isolated(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setattr(sa, "APP_EMAIL", "reader@example.org")
     boxes = []
     for kind in ("showwarning", "showinfo", "showerror"):
         monkeypatch.setattr(sa.messagebox, kind, lambda *a, k=kind: boxes.append((k, a[1])))
@@ -250,7 +252,7 @@ def test_year_range_is_sent_to_each_api(app, monkeypatch):
 
     app.session = FakeSession({"ebi": FakeResponse(data={})})
     app.search_europepmc("a OR b", "2019", "2021")
-    assert sent(app)[1]["query"] == "(a OR b) AND FIRST_PDATE:[2019-01-01 TO 2021-12-31]"
+    assert sent(app)[1]["query"] == "(a OR b) AND PUB_YEAR:[2019 TO 2021]"
 
     records = [{"title": str(n), "yearPublished": 2000 + n % 25} for n in range(100)]
     app.session = FakeSession({"core": FakeResponse(data={"results": records})})
@@ -288,6 +290,8 @@ def test_pubmed_range_and_journal_year(app, monkeypatch):
     article = app.search_pubmed("a", "2020", "2021")[0]
     assert queries == ['(a) AND ("2020/01/01"[Date - Publication] : "2021/12/31"[Date - Publication])']
     assert (article["year"], article["authors"]) == (2020, ["Silva, Ana"])
+    # Online in the range, but the issue is from another year
+    assert app.search_pubmed("a", "2018", "2019") == []
 
 
 @pytest.mark.parametrize("year_from, year_to", [("abc", ""), ("20", ""), ("2022", "2020")])
@@ -328,6 +332,33 @@ def test_unpaywall_is_asked_for_crossref_links(app, monkeypatch):
     search(app, ["crossref"])
     assert [r["pdf_url"] for r in app.results] == ["http://oa/x.pdf", "http://publisher/x.pdf"]
     assert app.results[0]["author"] == "Ana Silva, WHO"
+
+
+def test_crossref_shows_only_the_requested_years(app, monkeypatch):
+    def item(year):
+        return {"title": [str(year)], "DOI": f"10.1/{year}", "published-print": {"date-parts": [[year]]}}
+
+    class Fake:
+        def __init__(self, **kwargs):
+            pass
+
+        def works(self, **kwargs):
+            return {"message": {"items": [item(2016), item(2017)]}}
+
+    monkeypatch.setattr(sa, "Crossref", Fake)
+    assert [r["title"] for r in app.search_crossref("a", "2015", "2016")] == ["2016"]
+    assert len(app.search_crossref("a")) == 2
+
+
+def test_without_email_nothing_personal_is_sent(app, monkeypatch):
+    monkeypatch.setattr(sa, "APP_EMAIL", "")
+    work = openalex(best_oa_location=None, doi="10.1/x")
+    app.session = FakeSession({"openalex": FakeResponse(data={"results": [work]})})
+    search(app, ["openalex"])
+    assert "mailto" not in sent(app)[1]
+    assert not any("unpaywall" in url for url, _ in app.session.calls)
+    assert "SEARCH_ARTICLE_EMAIL" in app.status_var.get()
+    assert build_user_agent("") == f"SearchArticle/{APP_VERSION}"
 
 
 # --- export ---------------------------------------------------------------

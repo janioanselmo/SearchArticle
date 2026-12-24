@@ -69,6 +69,15 @@ python searchArticle.py
 
 Reduz erros HTTP `429` por limite de taxa.
 
+### Seu e-mail (opcional)
+
+```powershell
+$env:SEARCH_ARTICLE_EMAIL="seu_email"
+python searchArticle.py
+```
+
+O Unpaywall, que acha a versão aberta dos artigos, só responde com um e-mail. Sem ele a busca funciona, mas esses PDFs não são procurados, e o rodapé avisa. OpenAlex, Crossref e PubMed também o recebem, quando definido.
+
 ### Fontes acadêmicas
 
 | Fonte | Uso |
@@ -94,7 +103,7 @@ Os testes em `tests/test_helpers.py` cobrem os parsers puros e os helpers de ded
 
 ### Observações técnicas
 
-- E-mail enviado às APIs e como `User-Agent`: `anselmo.janio@gmail.com`. O `User-Agent` é `SearchArticle/<versão> (mailto:...)`.
+- O programa não envia e-mail nenhum às bases, a não ser que você defina `SEARCH_ARTICLE_EMAIL`. O `User-Agent` é `SearchArticle/<versão>`, com `(mailto:...)` quando há e-mail.
 - Buscas dependem de APIs públicas e podem falhar por limite de taxa, indisponibilidade ou ausência de internet. Todas as falhas são logadas e mostradas no rodapé; a busca segue com as fontes que responderam.
 - Registros sem DOI são aceitos, mas a resolução via Unpaywall só funciona com DOI.
 - Logs ficam em `search_article.log` ao lado do script.
@@ -169,6 +178,15 @@ python searchArticle.py
 
 Reduces HTTP `429` rate-limit errors.
 
+### Your email (optional)
+
+```powershell
+$env:SEARCH_ARTICLE_EMAIL="your_email"
+python searchArticle.py
+```
+
+Unpaywall, which finds the open version of the articles, only answers with an email. Without it the search works, but those PDFs are not looked up, and the status bar says so. OpenAlex, Crossref and PubMed also receive it when set.
+
 ### Academic sources
 
 | Source | Use |
@@ -194,7 +212,7 @@ Tests in `tests/test_helpers.py` cover the pure parsers and the dedupe/normaliza
 
 ### Technical notes
 
-- API email and `User-Agent` value: `anselmo.janio@gmail.com`. `User-Agent` format: `SearchArticle/<version> (mailto:...)`.
+- The app sends no email to the sources unless you set `SEARCH_ARTICLE_EMAIL`. `User-Agent` is `SearchArticle/<version>`, plus `(mailto:...)` when there is an email.
 - Searches depend on public APIs and may fail due to rate limits, downtime or lack of internet. All failures are logged and shown in the footer; the search continues with whichever sources answered.
 - Records without a DOI are accepted, but Unpaywall resolution only works when there is a DOI.
 - Logs are written to `search_article.log` next to the script.
