@@ -15,7 +15,7 @@ Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, interv
 
 ### Funcionalidades
 
-- Busca em **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** e (opcional) **CORE**.
+- Busca em **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** e **CORE**.
 - Resolução adicional de PDF open access via **Unpaywall** quando há DOI.
 - Download de PDF open access selecionado. O arquivo só é gravado se o conteúdo for mesmo um PDF completo.
 - Interface multilíngue PT/EN via `idioma.json`.
@@ -58,7 +58,7 @@ $env:CORE_API_KEY="sua_chave_core"
 python searchArticle.py
 ```
 
-Sem essa variável, a busca CORE inicia desmarcada.
+A chave é opcional. Sem ela, a CORE aceita poucas buscas seguidas; ao passar do limite, o rodapé avisa.
 
 ### Semantic Scholar API
 
@@ -76,7 +76,7 @@ Reduz erros HTTP `429` por limite de taxa.
 | OpenAlex | Descoberta ampla, metadados, DOI e links open access |
 | Semantic Scholar | Relevância, autores, DOI e `openAccessPdf` |
 | Europe PMC | Literatura biomédica, texto completo, PDF open access |
-| CORE | Repositórios open access (chave de API necessária) |
+| CORE | Repositórios open access (chave de API opcional) |
 | Crossref | Metadados DOI, licenças e links de texto completo |
 | PubMed | Metadados biomédicos |
 | arXiv | Preprints e PDF direto |
@@ -98,6 +98,7 @@ Os testes em `tests/test_helpers.py` cobrem os parsers puros e os helpers de ded
 - Buscas dependem de APIs públicas e podem falhar por limite de taxa, indisponibilidade ou ausência de internet. Todas as falhas são logadas e mostradas no rodapé; a busca segue com as fontes que responderam.
 - Registros sem DOI são aceitos, mas a resolução via Unpaywall só funciona com DOI.
 - Logs ficam em `search_article.log` ao lado do script.
+- O HTTPS é conferido com os certificados do sistema operacional (`truststore`); assim as buscas funcionam também com antivírus que inspeciona o tráfego.
 - Python 3.10+.
 
 ### Licença
@@ -114,7 +115,7 @@ Tkinter GUI to search scientific articles by keyword, year range and author. Res
 
 ### Features
 
-- Search in **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** and (optional) **CORE**.
+- Search in **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** and **CORE**.
 - Open-access PDF resolution via **Unpaywall** when a DOI is available.
 - PDF download for the selected article. The file is only saved when the content is a complete PDF.
 - Multilingual UI (PT/EN) via `idioma.json`.
@@ -157,7 +158,7 @@ $env:CORE_API_KEY="your_core_key"
 python searchArticle.py
 ```
 
-Without this variable, CORE search starts unchecked.
+The key is optional. Without it CORE accepts only a few searches in a row; past the limit, the status bar says so.
 
 ### Semantic Scholar API
 
@@ -175,7 +176,7 @@ Reduces HTTP `429` rate-limit errors.
 | OpenAlex | Broad discovery, metadata, DOI and open access links |
 | Semantic Scholar | Relevance, authors, DOI and `openAccessPdf` |
 | Europe PMC | Biomedical literature, full text and open-access PDF |
-| CORE | Open-access repositories (API key required) |
+| CORE | Open-access repositories (API key optional) |
 | Crossref | DOI metadata, licenses and full-text links |
 | PubMed | Biomedical metadata |
 | arXiv | Preprints and direct PDF |
@@ -197,6 +198,7 @@ Tests in `tests/test_helpers.py` cover the pure parsers and the dedupe/normaliza
 - Searches depend on public APIs and may fail due to rate limits, downtime or lack of internet. All failures are logged and shown in the footer; the search continues with whichever sources answered.
 - Records without a DOI are accepted, but Unpaywall resolution only works when there is a DOI.
 - Logs are written to `search_article.log` next to the script.
+- HTTPS is checked with the operating system certificates (`truststore`), so searches also work behind an antivirus that inspects the traffic.
 - Python 3.10+.
 
 ### License

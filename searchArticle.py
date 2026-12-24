@@ -28,11 +28,18 @@ from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote
 from xml.etree import ElementTree
 
-import bibtexparser
-from habanero import Crossref
-from pymed import PubMed
+import truststore
 
-from helpers import (
+# Check HTTPS with the system certificates: an antivirus that inspects the traffic
+# installs its own there. Must run before the HTTP libraries are imported.
+truststore.inject_into_ssl()
+
+import bibtexparser  # noqa: E402
+import requests  # noqa: E402
+from habanero import Crossref  # noqa: E402
+from pymed import PubMed  # noqa: E402
+
+from helpers import (  # noqa: E402
     author_matches,
     bibtex_authors,
     build_article,
@@ -51,7 +58,7 @@ from helpers import (
     year_matches,
     year_range_error,
 )
-from http_client import get_session
+from http_client import get_session  # noqa: E402
 
 
 # =========================
@@ -251,7 +258,7 @@ class ArticleSearcherApp:
         ]
         self.src_vars = {}
         for idx, src in enumerate(sources):
-            var = tk.BooleanVar(value=src != "core" or bool(CORE_API_KEY))
+            var = tk.BooleanVar(value=True)
             cb = ttk.Checkbutton(
                 sources_frame,
                 text=self._tr(f"src_{src}"),
@@ -842,17 +849,22 @@ class ArticleSearcherApp:
 
     def search_core(self, query, year_from=None, year_to=None) -> list:
         logger.info("CORE query=%r", query)
-        if not CORE_API_KEY:
-            raise SourceError("reason_no_key")
         # The year is filtered here, so ask for more records when there is a range.
         limit = 100 if year_from or year_to else DEFAULT_LIMIT
-        data = self._get_json(
-            "POST",
-            "https://api.core.ac.uk/v3/search/works",
-            json={"q": query, "limit": limit, "offset": 0},
-            headers={"Authorization": f"Bearer {CORE_API_KEY}"},
-            timeout=30,
-        )
+        # The key is optional: without it CORE answers with a lower rate limit.
+        headers = {"Authorization": f"Bearer {CORE_API_KEY}"} if CORE_API_KEY else {}
+        try:
+            data = self._get_json(
+                "POST",
+                "https://api.core.ac.uk/v3/search/works",
+                json={"q": query, "limit": limit, "offset": 0},
+                headers=headers,
+                timeout=30,
+            )
+        except requests.HTTPError as exc:
+            if not CORE_API_KEY and failure_reason(exc) == "reason_rate_limit":
+                raise SourceError("reason_rate_limit_no_key") from exc
+            raise
 
         def convert(item):
             year = safe_year(item.get("yearPublished") or (item.get("publishedDate") or "")[:4])

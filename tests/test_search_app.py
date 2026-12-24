@@ -168,10 +168,28 @@ def test_crossref_rate_limit_reason(app, monkeypatch):
     assert "Crossref (limite de uso)" in app.status_var.get()
 
 
-def test_core_without_key_is_reported(app, monkeypatch):
+def test_core_works_without_key(app, monkeypatch):
     monkeypatch.setattr(sa, "CORE_API_KEY", "")
+    app.session = FakeSession({"core": FakeResponse(data={"results": [{"title": "T"}]})})
     search(app, ["core"])
-    assert "CORE_API_KEY" in app.status_var.get()
+    assert app.status_var.get() == "1 resultado(s)"
+    assert "Authorization" not in app.session.calls[0][1]["headers"]
+
+
+def test_core_sends_the_key_when_there_is_one(app, monkeypatch):
+    monkeypatch.setattr(sa, "CORE_API_KEY", "x")
+    app.session = FakeSession({"core": FakeResponse(data={"results": []})})
+    search(app, ["core"])
+    assert app.session.calls[0][1]["headers"]["Authorization"] == "Bearer x"
+
+
+@pytest.mark.parametrize("key, shown", [("", True), ("x", False)])
+def test_core_rate_limit_mentions_the_key(app, monkeypatch, key, shown):
+    monkeypatch.setattr(sa, "CORE_API_KEY", key)
+    app.session = FakeSession({"core": FakeResponse(429)})
+    search(app, ["core"])
+    assert "CORE (limite de uso" in app.status_var.get()
+    assert ("CORE_API_KEY" in app.status_var.get()) == shown
 
 
 # --- null fields ----------------------------------------------------------

@@ -44,7 +44,7 @@
     "status_failed": "BUSCA INCOMPLETA, sem resposta de: {sources}",
     "status_unreadable": "{count} registro(s) ilegível(is) ignorado(s)",
     "reason_rate_limit": "limite de uso",
-    "reason_no_key": "falta a chave CORE_API_KEY",
+    "reason_rate_limit_no_key": "limite de uso sem a chave CORE_API_KEY; tente mais tarde",
     "reason_error": "erro de rede ou de resposta"
   },
   "en": {
@@ -92,7 +92,7 @@
     "status_failed": "INCOMPLETE SEARCH, no answer from: {sources}",
     "status_unreadable": "{count} unreadable record(s) skipped",
     "reason_rate_limit": "rate limit",
-    "reason_no_key": "CORE_API_KEY is missing",
+    "reason_rate_limit_no_key": "rate limit without CORE_API_KEY; try again later",
     "reason_error": "network or response error"
   }
 }
