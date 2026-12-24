@@ -7,6 +7,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [Unreleased]
+
+### 🇧🇷 PT-BR
+- Crossref voltou a funcionar: o `habanero` 1.x não aceita o `timeout` usado pelo programa, e toda busca nela falhava. Agora o `requirements.txt` pede `habanero>=2,<3`. **Quem já tem o ambiente instalado precisa rodar `pip install -r requirements.txt` de novo.**
+- Base que falha aparece no rodapé, com o motivo, em vez de parecer "zero resultados".
+- Filtro de ano enviado às bases, consultas em paralelo e BibTeX com autores e chaves válidos.
+
+### 🇺🇸 English
+- Crossref works again: `habanero` 1.x does not accept the `timeout` used by the app, so every Crossref search failed. `requirements.txt` now asks for `habanero>=2,<3`. **Existing environments must run `pip install -r requirements.txt` again.**
+- A source that fails is shown in the status bar with the reason, instead of looking like "zero results".
+- Year filter sent to the sources, parallel queries, and BibTeX with valid authors and keys.
+
 ## [v1.1.0] — 2026-05-17 — Threading, logging, testes e limpeza / Threading, logging, tests and cleanup
 
 ### 🇧🇷 PT-BR
