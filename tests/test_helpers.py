@@ -4,7 +4,10 @@ These tests lock down the data-massaging functions that the GUI depends on.
 They do NOT touch the network: every input is a literal Python value.
 """
 
+import pytest
+
 from helpers import (
+    arxiv_query,
     build_article,
     clean_doi,
     crossref_pdf_url,
@@ -271,3 +274,23 @@ class TestIdentifierValue:
 
     def test_none_input(self):
         assert identifier_value(None, "doi") == ""
+
+
+# --- arXiv query -----------------------------------------------------------
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [
+        ("magnetic hysteresis", "all:magnetic AND all:hysteresis"),
+        ("Theory of hysteresis on the lattice", "all:Theory AND all:hysteresis AND all:lattice"),
+        ('"theory of everything" string', 'all:"theory of everything" AND all:string'),
+        ("“domain wall” noise", 'all:"domain wall" AND all:noise'),
+        ("self-assembly, Barkhausen's Fe(III)", "all:self-assembly AND all:Barkhausen's AND all:Fe AND all:III"),
+        ("histerese magnética", "all:histerese AND all:magnética"),
+        ('"" hysteresis', "all:hysteresis"),
+        ("on the", "all:on AND all:the"),
+        ("magnetic OR ferrite", "all:magnetic OR ferrite"),
+        ('"AND gate" magnetic', 'all:"AND gate" AND all:magnetic'),
+    ],
+)
+def test_arxiv_query_requires_every_word(typed, sent):
+    assert arxiv_query(typed) == sent

@@ -47,6 +47,30 @@ def safe_year(value) -> Optional[int]:
 
 
 # =========================
+# QUERIES
+# =========================
+# Words the arXiv index leaves out: requiring any of them returns nothing.
+ARXIV_IGNORED = frozenset(
+    "a an and are as at be but by for if in into is it no not of on or such that the their then there these "
+    "they this to was will with".split()
+)
+
+
+def arxiv_query(query: str) -> str:
+    """Require every word in arXiv, which joins loose words with OR.
+
+    Quoted phrases stay whole. A query with AND, OR, NOT or ANDNOT in capitals goes as typed.
+    """
+    query = re.sub("[\u201c\u201d]", '"', query)
+    outside_quotes = re.sub(r'"[^"]*"', " ", query)
+    if re.search(r"\b(AND|OR|NOT|ANDNOT)\b", outside_quotes):
+        return f"all:{query}"
+    terms = re.findall(r'"[^"]*\w[^"]*"|\w+(?:[-\'’.]\w+)*', query)
+    required = [term for term in terms if term.lower() not in ARXIV_IGNORED] or terms
+    return " AND ".join(f"all:{term}" for term in required) or f"all:{query}"
+
+
+# =========================
 # FILTERING / KEYS
 # =========================
 def year_matches(year, year_from=None, year_to=None) -> bool:

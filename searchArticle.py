@@ -41,6 +41,7 @@ from habanero import Crossref  # noqa: E402
 from pymed import PubMed  # noqa: E402
 
 from helpers import (  # noqa: E402
+    arxiv_query,
     author_matches,
     bibtex_authors,
     build_article,
@@ -761,7 +762,7 @@ class ArticleSearcherApp:
 
     def search_arxiv(self, query, year_from=None, year_to=None) -> list:
         logger.info("arXiv query=%r", query)
-        search_query = f"all:{query}"
+        search_query = arxiv_query(query)
         if year_from or year_to:
             start = f"{year_from or 1900}01010000"
             end = f"{year_to or 2999}12312359"

@@ -16,6 +16,7 @@ Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, interv
 ### Funcionalidades
 
 - Busca em **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** e **CORE**.
+- No arXiv, o resultado traz todas as palavras digitadas; palavras como "of" e "on" são ignoradas. Use aspas para uma frase exata. Com `AND`, `OR` ou `NOT` em maiúsculas, a busca vai como foi digitada.
 - Resolução adicional de PDF open access via **Unpaywall** quando há DOI.
 - Download de PDF open access selecionado. O arquivo só é gravado se o conteúdo for mesmo um PDF completo.
 - Interface multilíngue PT/EN via `idioma.json`.
@@ -125,6 +126,7 @@ Tkinter GUI to search scientific articles by keyword, year range and author. Res
 ### Features
 
 - Search in **OpenAlex, Semantic Scholar, Europe PMC, Crossref, PubMed, arXiv, DOAJ** and **CORE**.
+- In arXiv, results have every word typed; words such as "of" and "on" are ignored. Use quotes for an exact phrase. With `AND`, `OR` or `NOT` in capitals, the search goes as typed.
 - Open-access PDF resolution via **Unpaywall** when a DOI is available.
 - PDF download for the selected article. The file is only saved when the content is a complete PDF.
 - Multilingual UI (PT/EN) via `idioma.json`.

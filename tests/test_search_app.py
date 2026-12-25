@@ -247,6 +247,11 @@ def test_year_range_is_sent_to_each_api(app, monkeypatch):
     app.search_arxiv("a", "2019", None)
     assert sent(app)[1]["search_query"] == "(all:a) AND submittedDate:[201901010000 TO 299912312359]"
 
+    app.session = FakeSession({"arxiv": FakeResponse(content=feed)})
+    app.search_arxiv("theory of hysteresis", "2019", "2021")
+    dates = "submittedDate:[201901010000 TO 202112312359]"
+    assert sent(app)[1]["search_query"] == f"(all:theory AND all:hysteresis) AND {dates}"
+
     app.session = FakeSession({"doaj": FakeResponse(data={})})
     app.search_doaj("a", None, "2021")
     assert sa.quote("(a) AND bibjson.year:[1800 TO 2021]") in sent(app)[0]

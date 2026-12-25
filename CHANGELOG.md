@@ -10,6 +10,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### 🇧🇷 PT-BR
+- arXiv: a busca exige todas as palavras, em vez de qualquer uma ("magnetic hysteresis": de 200.003 para 2.362 resultados). Palavras como "of" e "on" são ignoradas e frases entre aspas são mantidas.
 - Crossref voltou a funcionar: o `habanero` 1.x não aceita o `timeout` usado pelo programa, e toda busca nela falhava. Agora o `requirements.txt` pede `habanero>=2,<3`. **Quem já tem o ambiente instalado precisa rodar `pip install -r requirements.txt` de novo.**
 - Base que falha aparece no rodapé, com o motivo, em vez de parecer "zero resultados".
 - CORE funciona sem chave, com limite de uso menor, e já vem marcada.
@@ -22,6 +23,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 - Log limitado a 1 MB mais três arquivos anteriores; pasta sem permissão de escrita não impede o programa de abrir.
 
 ### 🇺🇸 English
+- arXiv: the search requires every word instead of any of them ("magnetic hysteresis": from 200,003 to 2,362 results). Words such as "of" and "on" are ignored, and quoted phrases are kept.
 - Crossref works again: `habanero` 1.x does not accept the `timeout` used by the app, so every Crossref search failed. `requirements.txt` now asks for `habanero>=2,<3`. **Existing environments must run `pip install -r requirements.txt` again.**
 - A source that fails is shown in the status bar with the reason, instead of looking like "zero results".
 - CORE works without a key, with a lower rate limit, and starts checked.
