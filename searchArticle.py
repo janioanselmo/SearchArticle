@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import logging.handlers
 import os
 import tempfile
 import threading
@@ -72,11 +73,28 @@ SEMANTIC_SCHOLAR_API_KEY = os.getenv("SEMANTIC_SCHOLAR_API_KEY", "")
 _SCRIPT_DIR = Path(__file__).resolve().parent
 LANG_FILE = _SCRIPT_DIR / "idioma.json"
 LOG_FILE = _SCRIPT_DIR / "search_article.log"
+LOG_MAX_BYTES = 1_000_000
+LOG_BACKUPS = 3
 DEFAULT_LIMIT = 20
 MAX_RETRY_WAIT_S = 10
 UNPAYWALL_WORKERS = 4
 # Internal fields, not exported to CSV.
 INTERNAL_FIELDS = ("authors", "publisher_pdf")
+
+
+def log_handlers(path: Path) -> list[logging.Handler]:
+    """stderr plus a log file of bounded size, when the folder can be written."""
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    try:
+        handlers.append(
+            logging.handlers.RotatingFileHandler(
+                path, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8"
+            )
+        )
+    except OSError:
+        pass  # A read-only folder must not keep the app from opening.
+    return handlers
+
 
 # Configure logging once at import. File handler captures every run (append),
 # stderr handler is convenient during development. PyInstaller --windowed has
@@ -84,10 +102,7 @@ INTERNAL_FIELDS = ("authors", "publisher_pdf")
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s | %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
+    handlers=log_handlers(LOG_FILE),
 )
 logger = logging.getLogger("searchArticle")
 
@@ -481,7 +496,8 @@ class ArticleSearcherApp:
         path = filedialog.asksaveasfilename(defaultextension=".csv")
         if not path:
             return
-        with open(path, "w", newline="", encoding="utf-8") as f:
+        # The BOM is what makes Excel read the accents as UTF-8.
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
             fields = [key for key in self.results[0] if key not in INTERNAL_FIELDS]
             writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
@@ -836,11 +852,12 @@ class ArticleSearcherApp:
         def convert(item):
             links = (item.get("fullTextUrlList") or {}).get("fullTextUrl")
             pmcid = item.get("pmcid") or ""
-            article_url = (
-                f"https://europepmc.org/article/PMC/{pmcid.removeprefix('PMC')}"
-                if pmcid
-                else item.get("doi")
-            )
+            doi = clean_doi(item.get("doi"))
+            article_url = ""
+            if pmcid:
+                article_url = f"https://europepmc.org/article/PMC/{pmcid.removeprefix('PMC')}"
+            elif doi:
+                article_url = f"https://doi.org/{quote(doi)}"
             authors = [
                 person_name(
                     a.get("lastName"),
@@ -939,7 +956,7 @@ class ArticleSearcherApp:
         try:
             resp = self._request(
                 "GET",
-                f"https://api.unpaywall.org/v2/{doi}",
+                f"https://api.unpaywall.org/v2/{quote(doi)}",
                 params={"email": APP_EMAIL},
                 timeout=20,
             )

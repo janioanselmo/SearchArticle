@@ -27,6 +27,10 @@ class TestCleanDoi:
     def test_strips_https_prefix(self):
         assert clean_doi("https://doi.org/10.1000/xyz") == "10.1000/xyz"
 
+    def test_strips_old_addresses(self):
+        for prefix in ("http://doi.org/", "http://dx.doi.org/", "https://dx.doi.org/", "HTTPS://DOI.ORG/"):
+            assert clean_doi(prefix + "10.1000/xyz") == "10.1000/xyz"
+
     def test_keeps_bare_doi(self):
         assert clean_doi("10.1000/xyz") == "10.1000/xyz"
 

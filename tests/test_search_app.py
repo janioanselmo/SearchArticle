@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import logging.handlers
 import socket
 import time
 import tkinter as tk
@@ -14,12 +15,12 @@ import pytest
 import requests
 
 # Importing the app opens the log file beside the script; keep the tests out of it.
-_file_handler = logging.FileHandler
-logging.FileHandler = lambda *a, **k: logging.NullHandler()
+_file_handler = logging.handlers.RotatingFileHandler
+logging.handlers.RotatingFileHandler = lambda *a, **k: logging.NullHandler()
 import searchArticle as sa  # noqa: E402
 from http_client import APP_VERSION, build_user_agent  # noqa: E402
 
-logging.FileHandler = _file_handler
+logging.handlers.RotatingFileHandler = _file_handler
 
 
 class FakeResponse:
@@ -361,6 +362,41 @@ def test_without_email_nothing_personal_is_sent(app, monkeypatch):
     assert build_user_agent("") == f"SearchArticle/{APP_VERSION}"
 
 
+def test_unpaywall_address_encodes_the_doi(app):
+    app.session = FakeSession({"unpaywall": FakeResponse(data={})})
+    app.resolve_unpaywall_pdf("10.1002/(SICI)1097<1::AID-X#1>3.0")
+    assert sent(app)[0].endswith("/v2/10.1002/%28SICI%291097%3C1%3A%3AAID-X%231%3E3.0")
+
+
+@pytest.mark.parametrize(
+    "fields, url",
+    [
+        ({"pmcid": "PMC7", "doi": "10.1/x"}, "https://europepmc.org/article/PMC/7"),
+        ({"doi": "10.1/x"}, "https://doi.org/10.1/x"),
+        ({}, ""),
+    ],
+)
+def test_europepmc_link_opens(app, fields, url):
+    app.session = FakeSession({"ebi": FakeResponse(data={"resultList": {"result": [{"title": "T", **fields}]}})})
+    assert app.search_europepmc("a")[0]["url"] == url
+
+
+# --- log ------------------------------------------------------------------
+def test_log_file_has_a_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(sa, "LOG_MAX_BYTES", 200)
+    _, handler = sa.log_handlers(tmp_path / "app.log")
+    for n in range(100):
+        handler.emit(logging.LogRecord("x", logging.INFO, "", 0, "line %d" % n, None, None))
+    handler.close()
+    files = list(tmp_path.iterdir())
+    assert len(files) == 1 + sa.LOG_BACKUPS
+    assert all(f.stat().st_size <= 200 for f in files)
+
+
+def test_folder_without_permission_does_not_stop_the_app(tmp_path):
+    assert len(sa.log_handlers(tmp_path / "missing" / "app.log")) == 1
+
+
 # --- export ---------------------------------------------------------------
 def test_bibtex_authors_and_unique_keys(app, monkeypatch, tmp_path):
     app.results = [
@@ -381,7 +417,8 @@ def test_csv_columns_are_unchanged(app, monkeypatch, tmp_path):
     path = tmp_path / "out.csv"
     monkeypatch.setattr(sa.filedialog, "asksaveasfilename", lambda **k: str(path))
     app.export_csv()
-    with open(path, encoding="utf-8", newline="") as f:
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")  # Excel needs it to show accents
+    with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     assert list(rows[0]) == ["title", "author", "doi", "year", "url", "source", "pdf_url"]
     assert rows[0]["author"] == "Ana Silva"

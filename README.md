@@ -22,7 +22,7 @@ Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, interv
 - Filtros por palavra-chave, ano inicial, ano final e autor. O intervalo de anos vai na consulta de cada base (na CORE, o filtro é feito sobre até 100 registros recebidos).
 - Fontes que não responderam aparecem no rodapé como **BUSCA INCOMPLETA**, com o motivo; limite de uso (HTTP 429) é tentado de novo antes.
 - Tabela ordenável.
-- Exportação `.csv` e `.bib` (BibTeX), com autores separados por ` and ` e chaves sem repetição (`Silva2020Deep`, `Silva2020Deepa`).
+- Exportação `.csv` (UTF-8 com BOM, para o Excel mostrar os acentos) e `.bib` (BibTeX), com autores separados por ` and ` e chaves sem repetição (`Silva2020Deep`, `Silva2020Deepa`).
 - **Busca e download em threads**: barra de progresso indeterminada + status no rodapé; UI nunca congela.
 - Logging em `search_article.log` para diagnóstico.
 
@@ -106,7 +106,7 @@ Os testes em `tests/test_helpers.py` cobrem os parsers puros e os helpers de ded
 - O programa não envia e-mail nenhum às bases, a não ser que você defina `SEARCH_ARTICLE_EMAIL`. O `User-Agent` é `SearchArticle/<versão>`, com `(mailto:...)` quando há e-mail.
 - Buscas dependem de APIs públicas e podem falhar por limite de taxa, indisponibilidade ou ausência de internet. Todas as falhas são logadas e mostradas no rodapé; a busca segue com as fontes que responderam.
 - Registros sem DOI são aceitos, mas a resolução via Unpaywall só funciona com DOI.
-- Logs ficam em `search_article.log` ao lado do script.
+- Logs ficam em `search_article.log` ao lado do script, com até 1 MB e três arquivos anteriores (`.1` a `.3`). Em pasta sem permissão de escrita, o programa abre sem gravar o log.
 - O HTTPS é conferido com os certificados do sistema operacional (`truststore`); assim as buscas funcionam também com antivírus que inspeciona o tráfego.
 - Python 3.10+.
 
@@ -131,7 +131,7 @@ Tkinter GUI to search scientific articles by keyword, year range and author. Res
 - Filters by keyword, start year, end year and author. The year range is sent in each source's query (for CORE, up to 100 received records are filtered locally).
 - Sources that did not answer are shown in the footer as **INCOMPLETE SEARCH**, with the reason; rate limits (HTTP 429) are retried first.
 - Sortable results table.
-- CSV and BibTeX export, with authors joined by ` and ` and unique keys (`Silva2020Deep`, `Silva2020Deepa`).
+- CSV (UTF-8 with BOM, so Excel shows accents) and BibTeX export, with authors joined by ` and ` and unique keys (`Silva2020Deep`, `Silva2020Deepa`).
 - **Threaded search and download**: indeterminate progress bar + status in the footer; UI never freezes.
 - Logging to `search_article.log` for diagnostics.
 
@@ -215,7 +215,7 @@ Tests in `tests/test_helpers.py` cover the pure parsers and the dedupe/normaliza
 - The app sends no email to the sources unless you set `SEARCH_ARTICLE_EMAIL`. `User-Agent` is `SearchArticle/<version>`, plus `(mailto:...)` when there is an email.
 - Searches depend on public APIs and may fail due to rate limits, downtime or lack of internet. All failures are logged and shown in the footer; the search continues with whichever sources answered.
 - Records without a DOI are accepted, but Unpaywall resolution only works when there is a DOI.
-- Logs are written to `search_article.log` next to the script.
+- Logs are written to `search_article.log` next to the script, up to 1 MB plus three older files (`.1` to `.3`). In a read-only folder the app opens without a log file.
 - HTTPS is checked with the operating system certificates (`truststore`), so searches also work behind an antivirus that inspects the traffic.
 - Python 3.10+.
 

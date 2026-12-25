@@ -26,7 +26,7 @@ def first(value, default: str = "") -> str:
 def clean_doi(doi: str) -> str:
     """Normalize DOI values for export and PDF lookup.
 
-    Strips a ``https://doi.org/`` prefix, takes the first whitespace-separated
+    Strips the ``doi.org`` address (http or https, with or without ``dx.``), takes the first whitespace-separated
     token, and returns an empty string for falsy input.
     """
     value = str(doi or "").strip()
@@ -35,7 +35,7 @@ def clean_doi(doi: str) -> str:
     parts = value.split()
     if not parts:
         return ""
-    return parts[0].removeprefix("https://doi.org/")
+    return re.sub(r"^https?://(dx\.)?doi\.org/", "", parts[0], flags=re.IGNORECASE)
 
 
 def safe_year(value) -> Optional[int]:

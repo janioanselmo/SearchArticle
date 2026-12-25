@@ -18,6 +18,7 @@ ENV/
 # Runtime / app
 search_article.log
 *.log
+*.log.*
 
 # Outputs
 *.csv
