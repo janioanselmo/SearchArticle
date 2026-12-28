@@ -11,7 +11,7 @@ Aplicativo desktop em Python (Tkinter) para buscar artigos científicos em múlt
 
 ### Visão geral
 
-Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, intervalo de anos e autor. Resultados de diferentes fontes são centralizados, deduplicados por DOI/título e enriquecidos com PDFs open access via Unpaywall quando há DOI. As buscas rodam em uma thread separada para que a UI continue responsiva.
+Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, intervalo de anos e autor. Resultados de diferentes fontes são centralizados, deduplicados por DOI (ou por título, ano e autor, quando um dos registros não tem DOI ou é preprint) e enriquecidos com PDFs open access via Unpaywall quando há DOI. As buscas rodam em uma thread separada para que a UI continue responsiva.
 
 ### Funcionalidades
 
@@ -20,9 +20,9 @@ Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, interv
 - Resolução adicional de PDF open access via **Unpaywall** quando há DOI.
 - Download de PDF open access selecionado. O arquivo só é gravado se o conteúdo for mesmo um PDF completo.
 - Interface multilíngue PT/EN via `idioma.json`.
-- Filtros por palavra-chave, ano inicial, ano final e autor. O intervalo de anos vai na consulta de cada base (na CORE, o filtro é feito sobre até 100 registros recebidos).
-- Fontes que não responderam aparecem no rodapé como **BUSCA INCOMPLETA**, com o motivo; limite de uso (HTTP 429) é tentado de novo antes.
-- Tabela ordenável.
+- Filtros por palavra-chave, ano inicial, ano final e autor. O intervalo de anos vai na consulta de cada base (na CORE, o filtro é feito sobre até 100 registros recebidos). O autor também vai na consulta, menos na CORE e na Semantic Scholar, onde é filtrado sobre até 100 registros; acentos não fazem diferença.
+- Fontes que não responderam aparecem no rodapé como **BUSCA INCOMPLETA**, com o motivo; limite de uso (HTTP 429) é tentado de novo antes. Uma base que não termina em 90 segundos é deixada de lado, com o aviso "tempo esgotado".
+- Tabela ordenável; a exportação sai na ordem da tela.
 - Exportação `.csv` (UTF-8 com BOM, para o Excel mostrar os acentos) e `.bib` (BibTeX), com autores separados por ` and ` e chaves sem repetição (`Silva2020Deep`, `Silva2020Deepa`).
 - **Busca e download em threads**: barra de progresso indeterminada + status no rodapé; UI nunca congela.
 - Logging em `search_article.log` para diagnóstico.
@@ -121,7 +121,7 @@ Distribuído sob **MIT**. Veja [`LICENSE`](./LICENSE).
 
 ### Overview
 
-Tkinter GUI to search scientific articles by keyword, year range and author. Results from several sources are centralized, deduplicated by DOI/title and enriched with open-access PDFs via Unpaywall when a DOI is present. Search and download run on a worker thread so the UI stays responsive.
+Tkinter GUI to search scientific articles by keyword, year range and author. Results from several sources are centralized, deduplicated by DOI (or by title, year and author, when one of the records has no DOI or is a preprint) and enriched with open-access PDFs via Unpaywall when a DOI is present. Search and download run on a worker thread so the UI stays responsive.
 
 ### Features
 
@@ -130,9 +130,9 @@ Tkinter GUI to search scientific articles by keyword, year range and author. Res
 - Open-access PDF resolution via **Unpaywall** when a DOI is available.
 - PDF download for the selected article. The file is only saved when the content is a complete PDF.
 - Multilingual UI (PT/EN) via `idioma.json`.
-- Filters by keyword, start year, end year and author. The year range is sent in each source's query (for CORE, up to 100 received records are filtered locally).
-- Sources that did not answer are shown in the footer as **INCOMPLETE SEARCH**, with the reason; rate limits (HTTP 429) are retried first.
-- Sortable results table.
+- Filters by keyword, start year, end year and author. The year range is sent in each source's query (for CORE, up to 100 received records are filtered locally). The author is sent too, except to CORE and Semantic Scholar, where up to 100 records are filtered locally; accents make no difference.
+- Sources that did not answer are shown in the footer as **INCOMPLETE SEARCH**, with the reason; rate limits (HTTP 429) are retried first. A source that does not finish in 90 seconds is left out, shown as "timed out".
+- Sortable results table; exports follow the order on screen.
 - CSV (UTF-8 with BOM, so Excel shows accents) and BibTeX export, with authors joined by ` and ` and unique keys (`Silva2020Deep`, `Silva2020Deepa`).
 - **Threaded search and download**: indeterminate progress bar + status in the footer; UI never freezes.
 - Logging to `search_article.log` for diagnostics.

@@ -11,7 +11,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ### 🇧🇷 PT-BR
 - arXiv: a busca exige todas as palavras, em vez de qualquer uma ("magnetic hysteresis": de 200.003 para 2.362 resultados). Palavras como "of" e "on" são ignoradas e frases entre aspas são mantidas.
-- Crossref voltou a funcionar: o `habanero` 1.x não aceita o `timeout` usado pelo programa, e toda busca nela falhava. Agora o `requirements.txt` pede `habanero>=2,<3`. **Quem já tem o ambiente instalado precisa rodar `pip install -r requirements.txt` de novo.**
+- Uma base que não responde não trava mais a busca nem o fechamento do programa: cada uma tem no máximo 90 segundos, e a que não termina aparece no rodapé como "tempo esgotado".
+- PubMed: títulos com itálico ou subscrito saem inteiros, autores coletivos aparecem e o DOI de uma referência citada não é mais tomado como o do artigo.
+- O autor vai na consulta das bases que aceitam, em vez de ser filtrado só entre os primeiros resultados; o filtro ignora acentos ("Miklavcic" encontra "Miklavčič").
+- DOAJ: os PDFs abertos informados pela base são reconhecidos.
+- PDF cortado é recusado também quando o servidor não informa o tamanho, assim como página HTML que cita um PDF.
+- Crossref e PubMed também tentam de novo no limite de uso (HTTP 429). As duas são consultadas direto, sem `habanero` e `pymed`, que saíram do `requirements.txt`. Isso resolve também a falha da Crossref com o `habanero` 1.x.
+- Exportar para um arquivo que não pode ser gravado mostra um aviso, e a exportação segue a ordem da tela.
+- Títulos sem marcas HTML; o mesmo artigo com e sem DOI, ou como preprint e publicado, aparece uma vez só, com o PDF aberto; página de rede no lugar da resposta do arXiv conta como falha.
+- Rodapé quebra a linha quando o aviso é longo, e a tabela tem barra de rolagem.
 - Base que falha aparece no rodapé, com o motivo, em vez de parecer "zero resultados".
 - CORE funciona sem chave, com limite de uso menor, e já vem marcada.
 - HTTPS conferido com os certificados do sistema (`truststore`): antivírus que inspeciona o tráfego não derruba mais as buscas.
@@ -24,7 +32,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ### 🇺🇸 English
 - arXiv: the search requires every word instead of any of them ("magnetic hysteresis": from 200,003 to 2,362 results). Words such as "of" and "on" are ignored, and quoted phrases are kept.
-- Crossref works again: `habanero` 1.x does not accept the `timeout` used by the app, so every Crossref search failed. `requirements.txt` now asks for `habanero>=2,<3`. **Existing environments must run `pip install -r requirements.txt` again.**
+- A source that does not answer no longer holds the search or the closing of the app: each one has at most 90 seconds, and one that does not finish is shown as "timed out".
+- PubMed: titles with italics or subscripts are whole, group authors are shown, and the DOI of a cited reference is no longer taken as the article's own.
+- The author is sent to the sources that accept it, instead of being filtered only among the first results; the filter ignores accents ("Miklavcic" finds "Miklavčič").
+- DOAJ: open PDFs given by the source are recognized.
+- A truncated PDF is refused also when the server does not state its size, and so is an HTML page that mentions a PDF.
+- Crossref and PubMed also retry on a rate limit (HTTP 429). Both are queried directly, without `habanero` and `pymed`, which left `requirements.txt`. This also settles the Crossref failure with `habanero` 1.x.
+- Exporting to a file that cannot be written shows a message, and exports follow the order on screen.
+- Titles without HTML tags; the same article with and without a DOI, or as preprint and published, is shown once, with the open PDF; a network page in place of the arXiv answer counts as a failure.
+- The status bar wraps long messages, and the table has a scroll bar.
 - A source that fails is shown in the status bar with the reason, instead of looking like "zero results".
 - CORE works without a key, with a lower rate limit, and starts checked.
 - HTTPS checked with the system certificates (`truststore`): an antivirus that inspects the traffic no longer breaks the searches.
