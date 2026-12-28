@@ -6,9 +6,9 @@ import csv
 import logging
 import logging.handlers
 import socket
+import threading
 import time
 import tkinter as tk
-from xml.etree import ElementTree
 
 import bibtexparser
 import pytest
@@ -156,19 +156,61 @@ def test_retry_after_rate_limit(app):
     assert app.status_var.get() == "1 resultado(s)"
 
 
-def test_crossref_rate_limit_reason(app, monkeypatch):
-    class Limited:
-        def __init__(self, **kwargs):
-            pass
-
-        def works(self, **kwargs):
-            raise sa_request_error(429, "slow down")
-
-    from habanero.exceptions import RequestError as sa_request_error
-
-    monkeypatch.setattr(sa, "Crossref", Limited)
+def test_crossref_rate_limit_reason(app):
+    app.session = FakeSession({"crossref": FakeResponse(429)})
     search(app, ["crossref"])
     assert "Crossref (limite de uso)" in app.status_var.get()
+
+
+@pytest.mark.parametrize(
+    "source, answers",
+    [
+        ("crossref", {"crossref": [FakeResponse(429), FakeResponse(data={"message": {"items": [{"title": ["T"]}]}})]}),
+        ("pubmed", "pubmed"),
+    ],
+)
+def test_crossref_and_pubmed_retry_after_rate_limit(app, source, answers):
+    if answers == "pubmed":
+        answers = pubmed(PUBMED_ARTICLE)
+        answers = {name: [FakeResponse(429), answer] for name, answer in answers.items()}
+    app.session = FakeSession(answers)
+    search(app, [source])
+    assert app.status_var.get() == "1 resultado(s)"
+
+
+def test_silent_source_does_not_hold_the_search(app, monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(sa, "SOURCE_LIMIT_S", 0.3)
+    monkeypatch.setattr(app, "search_pubmed", lambda *a: release.wait(20) and [])
+    app.session = FakeSession({"openalex": FakeResponse(data={"results": [openalex()]})})
+    start = time.monotonic()
+    search(app, ["openalex", "pubmed"])
+    elapsed = time.monotonic() - start
+    # What is left behind must not keep the app from closing.
+    left_behind = [t for t in threading.enumerate() if t is not threading.main_thread() and not t.daemon]
+    release.set()
+    assert elapsed < 5 and not left_behind
+    assert app.status_var.get() == "1 resultado(s) | BUSCA INCOMPLETA, sem resposta de: PubMed (tempo esgotado)"
+
+
+def test_every_request_has_a_timeout(app):
+    app.session = FakeSession({**pubmed(PUBMED_ARTICLE), "crossref": FakeResponse(data={})})
+    app.search_pubmed("a")
+    app.search_crossref("a")
+    assert len(app.session.calls) == 3
+    assert all(kwargs["timeout"] for _, kwargs in app.session.calls)
+
+
+def test_pubmed_refusal_is_a_failure(app):
+    app.session = FakeSession({"esearch": FakeResponse(data={"esearchresult": {"ERROR": "x"}})})
+    search(app, ["pubmed"])
+    assert "PubMed (erro" in app.status_var.get()
+
+
+def test_network_page_is_not_an_empty_arxiv_answer(app):
+    app.session = FakeSession({"arxiv": FakeResponse(content=b"<html><body>login</body></html>")})
+    search(app, ["arxiv"])
+    assert "arXiv (erro de rede ou de resposta)" in app.status_var.get()
 
 
 def test_core_works_without_key(app, monkeypatch):
@@ -273,31 +315,46 @@ def test_queries_without_year_are_unchanged(app):
     assert sent(app)[1]["query"] == "a OR b"
 
 
-def test_pubmed_range_and_journal_year(app, monkeypatch):
-    queries = []
+PUBMED_ARTICLE = """<PubmedArticle><MedlineCitation><PMID>123</PMID><Article>
+<Journal><JournalIssue><PubDate><Year>2020</Year></PubDate></JournalIssue></Journal>
+<ArticleTitle>Vaccine in <i>Pichia</i> with H<sub>2</sub>O</ArticleTitle>
+<AuthorList><Author><LastName>Silva</LastName><ForeName>Ana</ForeName></Author>
+<Author><CollectiveName>INDIGO consortium</CollectiveName></Author><Author/></AuthorList>
+</Article></MedlineCitation><PubmedData>
+<ReferenceList><Reference><ArticleIdList><ArticleId IdType="doi">10.1/cited</ArticleId></ArticleIdList></Reference></ReferenceList>
+</PubmedData></PubmedArticle>"""
 
-    class Article:
-        title, doi, pubmed_id = "T", None, "123"
-        authors = [{"lastname": "Silva", "firstname": "Ana"}, {"lastname": None, "firstname": None}]
-        publication_date = None
-        xml = ElementTree.fromstring(
-            "<a><JournalIssue><PubDate><Year>2020</Year></PubDate></JournalIssue></a>"
-        )
 
-    class Fake:
-        def __init__(self, **kwargs):
-            pass
+def pubmed(*articles):
+    return {
+        "esearch": FakeResponse(data={"esearchresult": {"idlist": ["123"] * len(articles)}}),
+        "efetch": FakeResponse(content=f"<PubmedArticleSet>{''.join(articles)}</PubmedArticleSet>".encode()),
+    }
 
-        def query(self, query, max_results):
-            queries.append(query)
-            return [Article()]
 
-    monkeypatch.setattr(sa, "PubMed", Fake)
+def test_pubmed_range_and_journal_year(app):
+    app.session = FakeSession(pubmed(PUBMED_ARTICLE))
     article = app.search_pubmed("a", "2020", "2021")[0]
-    assert queries == ['(a) AND ("2020/01/01"[Date - Publication] : "2021/12/31"[Date - Publication])']
-    assert (article["year"], article["authors"]) == (2020, ["Silva, Ana"])
+    assert sent(app)[1]["term"] == '(a) AND ("2020/01/01"[Date - Publication] : "2021/12/31"[Date - Publication])'
+    assert (article["year"], article["url"]) == (2020, "https://pubmed.ncbi.nlm.nih.gov/123/")
     # Online in the range, but the issue is from another year
     assert app.search_pubmed("a", "2018", "2019") == []
+
+
+def test_pubmed_title_and_group_author_are_whole(app):
+    app.session = FakeSession(pubmed(PUBMED_ARTICLE))
+    article = app.search_pubmed("a")[0]
+    assert article["title"] == "Vaccine in Pichia with H2O"
+    assert article["authors"] == ["Silva, Ana", "INDIGO consortium"]
+    assert article["doi"] == ""  # the only DOI there is from a reference
+
+
+def test_pubmed_book(app):
+    book = """<PubmedBookArticle><BookDocument><PMID>9</PMID><ArticleIdList><ArticleId IdType="doi">10.1/b</ArticleId></ArticleIdList>
+    <Book><BookTitle>The <i>Book</i></BookTitle><PubDate><Year>2019</Year></PubDate></Book></BookDocument></PubmedBookArticle>"""
+    app.session = FakeSession(pubmed(book))
+    article = app.search_pubmed("a")[0]
+    assert (article["title"], article["year"], article["doi"]) == ("The Book", 2019, "10.1/b")
 
 
 @pytest.mark.parametrize("year_from, year_to", [("abc", ""), ("20", ""), ("2022", "2020")])
@@ -311,7 +368,7 @@ def test_invalid_year_is_refused_before_searching(app, isolated, year_from, year
 
 
 # --- open access ----------------------------------------------------------
-def test_unpaywall_is_asked_for_crossref_links(app, monkeypatch):
+def test_unpaywall_is_asked_for_crossref_links(app):
     def item(doi):
         return {
             "title": ["T " + doi],
@@ -321,16 +378,9 @@ def test_unpaywall_is_asked_for_crossref_links(app, monkeypatch):
             "link": [{"URL": "http://publisher/x.pdf", "content-type": "application/pdf"}],
         }
 
-    class Fake:
-        def __init__(self, **kwargs):
-            pass
-
-        def works(self, **kwargs):
-            return {"message": {"items": [item("10.1/open"), item("10.1/closed")]}}
-
-    monkeypatch.setattr(sa, "Crossref", Fake)
     app.session = FakeSession(
         {
+            "crossref": FakeResponse(data={"message": {"items": [item("10.1/open"), item("10.1/closed")]}}),
             "10.1/open": FakeResponse(data={"best_oa_location": {"url_for_pdf": "http://oa/x.pdf"}}),
             "10.1/closed": FakeResponse(data={"best_oa_location": None}),
         }
@@ -340,19 +390,13 @@ def test_unpaywall_is_asked_for_crossref_links(app, monkeypatch):
     assert app.results[0]["author"] == "Ana Silva, WHO"
 
 
-def test_crossref_shows_only_the_requested_years(app, monkeypatch):
+def test_crossref_shows_only_the_requested_years(app):
     def item(year):
         return {"title": [str(year)], "DOI": f"10.1/{year}", "published-print": {"date-parts": [[year]]}}
 
-    class Fake:
-        def __init__(self, **kwargs):
-            pass
-
-        def works(self, **kwargs):
-            return {"message": {"items": [item(2016), item(2017)]}}
-
-    monkeypatch.setattr(sa, "Crossref", Fake)
+    app.session = FakeSession({"crossref": FakeResponse(data={"message": {"items": [item(2016), item(2017)]}})})
     assert [r["title"] for r in app.search_crossref("a", "2015", "2016")] == ["2016"]
+    assert sent(app)[1]["filter"] == "from-pub-date:2015-01-01,until-pub-date:2016-12-31"
     assert len(app.search_crossref("a")) == 2
 
 
@@ -410,6 +454,7 @@ def test_bibtex_authors_and_unique_keys(app, monkeypatch, tmp_path):
     ]
     path = tmp_path / "out.bib"
     monkeypatch.setattr(sa.filedialog, "asksaveasfilename", lambda **k: str(path))
+    app._fill_table()
     app.export_bibtex()
     entries = bibtexparser.loads(path.read_text(encoding="utf-8")).entries
     assert {e["ID"] for e in entries} == {"Silva2020Deep", "Silva2020Deepa"}
@@ -421,6 +466,7 @@ def test_csv_columns_are_unchanged(app, monkeypatch, tmp_path):
     app.results = [sa.build_article(title="T", authors=["Silva, Ana"], year=2020)]
     path = tmp_path / "out.csv"
     monkeypatch.setattr(sa.filedialog, "asksaveasfilename", lambda **k: str(path))
+    app._fill_table()
     app.export_csv()
     assert path.read_bytes().startswith(b"\xef\xbb\xbf")  # Excel needs it to show accents
     with open(path, encoding="utf-8-sig", newline="") as f:
@@ -437,6 +483,79 @@ def test_author_filter_accepts_both_orders(app, wanted, count):
     assert len(app.results) == count
 
 
+@pytest.mark.parametrize(
+    "source, field, expected",
+    [
+        ("openalex", "filter", "raw_author_name.search:kotnik t"),
+        ("europepmc", "query", '(q) AND AUTH:"kotnik t"'),
+        ("crossref", "query.author", "kotnik t"),
+        ("pubmed", "term", "(q) AND (kotnik t[Author])"),
+        ("arxiv", "search_query", '(all:q) AND au:"kotnik t"'),
+        ("doaj", None, sa.quote('(q) AND bibjson.author.name:("kotnik" AND "t")')),
+    ],
+)
+def test_author_is_sent_to_the_source(app, source, field, expected):
+    feed = FakeResponse(content=b'<feed xmlns="http://www.w3.org/2005/Atom"/>')
+    app.session = FakeSession({"arxiv": feed, **pubmed(), "": FakeResponse(data={})})
+    search(app, [source], author="kotnik, t.")
+    # Asked with the author and, so that nothing shown before is lost, without it.
+    values = [str((kwargs.get("params") or {}).get(field)) if field else url for url, kwargs in app.session.calls]
+    assert len(values) == 2
+    assert expected in values[0] and "kotnik" not in values[1]
+
+
+def test_core_is_asked_for_more_when_there_is_an_author(app):
+    records = [{"title": str(n), "authors": [{"name": "Kotnik, T." if n > 60 else "X"}]} for n in range(100)]
+    app.session = FakeSession({"core": FakeResponse(data={"results": records})})
+    search(app, ["core"], author="kotnik")
+    assert sent(app)[1]["limit"] == 100
+    assert len(app.results) == 39
+
+
+@pytest.mark.parametrize("wanted", ["miklavcic", "miklavčič", "miklavčič, d.", "vci"])
+def test_author_filter_ignores_accents(app, wanted):
+    work = openalex(authorships=[{"author": {"display_name": "Miklavčič, D."}}])
+    app.session = FakeSession({"openalex": FakeResponse(data={"results": [work]})})
+    search(app, ["openalex"], author=wanted)
+    assert len(app.results) == 1
+
+
+@pytest.mark.parametrize("export", ["export_csv", "export_bibtex"])
+def test_export_failure_is_shown(app, isolated, monkeypatch, tmp_path, export):
+    app.results = [sa.build_article(title="T", authors=["Silva, Ana"], year=2020)]
+    app._fill_table()
+    monkeypatch.setattr(sa.filedialog, "asksaveasfilename", lambda **k: str(tmp_path))  # a folder
+    getattr(app, export)()
+    assert [kind for kind, _ in isolated] == ["showerror"]
+    assert "Não foi possível gravar" in isolated[0][1]
+
+
+def test_export_follows_the_order_on_screen(app, monkeypatch, tmp_path):
+    app.results = [sa.build_article(title=t, authors=["Silva, Ana"], year=2020) for t in "BCA"]
+    app._fill_table()
+    app.sort_by("title", False)
+    path = tmp_path / "out.csv"
+    monkeypatch.setattr(sa.filedialog, "asksaveasfilename", lambda **k: str(path))
+    app.export_csv()
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        assert [row["title"] for row in csv.DictReader(f)] == ["A", "B", "C"]
+
+
+# --- window ---------------------------------------------------------------
+def test_long_status_wraps_and_table_scrolls(app):
+    app.root.deiconify()
+    app.root.geometry("700x500")
+    app.status_var.set("BUSCA INCOMPLETA " * 20)
+    for _ in range(3):
+        app.root.update()
+    label = next(w for w in app.progress.master.winfo_children() if w.winfo_class() == "TLabel")
+    fits = label.winfo_reqwidth() <= label.winfo_width() and label.winfo_reqheight() <= label.winfo_height()
+    app.root.withdraw()
+    app.root.geometry("")
+    assert fits
+    assert app.table.cget("yscrollcommand")
+
+
 # --- download -------------------------------------------------------------
 def download(app, response, path):
     app.session = FakeSession({"http": response})
@@ -451,8 +570,8 @@ def download(app, response, path):
 
 def test_download_pdf(app, tmp_path):
     path = tmp_path / "a.pdf"
-    assert download(app, FakeResponse(content=b"\r\n%PDF-1.7 body"), path) is None
-    assert path.read_bytes() == b"\r\n%PDF-1.7 body"
+    assert download(app, FakeResponse(content=b"\r\n%PDF-1.7 body %%EOF\n"), path) is None
+    assert path.read_bytes() == b"\r\n%PDF-1.7 body %%EOF\n"
     assert [p.name for p in tmp_path.iterdir()] == ["a.pdf"]
 
 
@@ -462,6 +581,8 @@ def test_download_pdf(app, tmp_path):
         FakeResponse(content=b"<html>login</html>"),
         FakeResponse(chunks=[b"%PDF-1.7", requests.ConnectionError("cut")]),
         FakeResponse(content=b"%PDF-1.7", headers={"Content-Length": "5000"}),
+        FakeResponse(content=b"%PDF-1.7 no size, no end"),
+        FakeResponse(content=b"\n<!DOCTYPE html><p>get the %PDF- file %%EOF"),
         FakeResponse(403),
     ],
 )
@@ -471,6 +592,17 @@ def test_bad_download_keeps_the_existing_file(app, tmp_path, response):
     assert download(app, response, path)
     assert path.read_bytes() == b"old"
     assert [p.name for p in tmp_path.iterdir()] == ["a.pdf"]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        FakeResponse(content=b"%PDF-1.7 %%EOF" + b"\0" * 2000),
+        FakeResponse(content=b"%PDF-1.7 no mark", headers={"Content-Length": "16"}),
+    ],
+)
+def test_valid_pdf_is_not_refused(app, tmp_path, response):
+    assert download(app, response, tmp_path / "a.pdf") is None
 
 
 # --- language -------------------------------------------------------------

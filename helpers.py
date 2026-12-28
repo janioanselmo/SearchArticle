@@ -9,7 +9,9 @@ that builds the GUI lives in ``searchArticle.py``.
 
 from __future__ import annotations
 
+import html
 import re
+import unicodedata
 from typing import Optional
 
 
@@ -46,6 +48,28 @@ def safe_year(value) -> Optional[int]:
         return None
 
 
+# Tags the sources leave in titles. Only pairs are removed: "a<b" and "p < 0.05" are text.
+_TAG_PAIR = re.compile(
+    r"<((?:jats|mml):[\w-]+|math|i|b|em|strong|u|sub|sup|sc|scp|span)(?:\s[^<>]*)?>(.*?)</\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def clean_title(title) -> str:
+    """Title as plain text: entities decoded, formatting tags and line breaks removed."""
+    text = html.unescape(str(title or ""))
+    previous = None
+    while text != previous:
+        previous, text = text, _TAG_PAIR.sub(r"\2", text)
+    return " ".join(text.split())
+
+
+def fold(text: str) -> str:
+    """Lower case, without accents, commas or periods, to compare names."""
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c) and c not in ",.")
+
+
 # =========================
 # QUERIES
 # =========================
@@ -54,6 +78,11 @@ ARXIV_IGNORED = frozenset(
     "a an and are as at be but by for if in into is it no not of on or such that the their then there these "
     "they this to was will with".split()
 )
+
+
+def author_words(author: str) -> list[str]:
+    """Words of a typed author name, without the symbols that have a meaning in a query."""
+    return re.findall(r"\w+(?:[-'’]\w+)*", author)
 
 
 def arxiv_query(query: str) -> str:
@@ -119,9 +148,9 @@ def bibtex_authors(article: dict) -> str:
 
 
 def author_matches(article: dict, wanted: str) -> bool:
-    """Case-insensitive author filter, accepting both name orders."""
-    names = [n.replace(",", "") for n in article.get("authors") or []]
-    return wanted in "\n".join([article.get("author", ""), *names]).lower()
+    """Author filter that ignores case and accents and accepts both name orders."""
+    names = "\n".join([article.get("author", ""), *(article.get("authors") or [])])
+    return fold(wanted) in fold(names)
 
 
 def generate_bib_key(entry: dict) -> str:
@@ -163,17 +192,72 @@ def safe_pdf_filename(article: dict) -> str:
 # =========================
 # DEDUPE
 # =========================
+def _is_preprint(article: dict) -> bool:
+    return article.get("source") == "arXiv" or clean_doi(article.get("doi")).lower().startswith("10.48550/")
+
+
+def _family_names(article: dict) -> set[str]:
+    """Family names; a name in one piece ("Ana Silva", "Silva A") gives all its long words."""
+    names = set()
+    for name in article.get("authors") or []:
+        family, comma, _given = name.partition(",")
+        names.update([fold(family)] if comma else [w for w in fold(name).split() if len(w) > 2])
+    return names
+
+
+def same_work(a: dict, b: dict) -> bool:
+    """True when two records with the same title are surely the same article.
+
+    Two published DOIs are always different works. Otherwise the year must match (a
+    preprint may come out one year apart) and so must an author.
+    """
+    if not clean_doi(a.get("doi")) and not clean_doi(b.get("doi")):
+        return True
+    preprint = _is_preprint(a) or _is_preprint(b)
+    if clean_doi(a.get("doi")) and clean_doi(b.get("doi")) and not preprint:
+        return False
+    years = safe_year(a.get("year")), safe_year(b.get("year"))
+    if None in years or abs(years[0] - years[1]) > (1 if preprint else 0):
+        return False
+    return bool(_family_names(a) & _family_names(b))
+
+
+def _merge(kept: dict, other: dict) -> dict:
+    """The published record of the two, with the open PDF of the other when it has none."""
+
+    def published(article):
+        return bool(clean_doi(article.get("doi"))) and not _is_preprint(article)
+
+    if published(other) and not published(kept):
+        kept, other = other, kept
+    has_open = kept.get("pdf_url") and not kept.get("publisher_pdf")
+    if not has_open and other.get("pdf_url") and not other.get("publisher_pdf"):
+        kept = {**kept, "pdf_url": other["pdf_url"], "publisher_pdf": False}
+    return kept
+
+
 def dedupe_results(data: list[dict]) -> list[dict]:
-    """Drop duplicates by DOI when present, else by normalized title."""
-    seen: set[str] = set()
+    """Join records with the same DOI, or with the same title when it is surely the same work."""
+    by_doi: dict[str, int] = {}
+    by_title: dict[str, list[int]] = {}
     unique: list[dict] = []
     for article in data:
-        doi = clean_doi(article.get("doi"))
-        key = doi.lower() if doi else re.sub(r"\W+", "", article.get("title", "").lower())
-        if not key or key in seen:
+        doi = clean_doi(article.get("doi")).lower()
+        title = re.sub(r"\W+", "", article.get("title", "").lower())
+        if not doi and not title:
             continue
-        seen.add(key)
-        unique.append(article)
+        index = by_doi.get(doi) if doi else None
+        if index is None and title:
+            index = next((i for i in by_title.get(title, []) if same_work(unique[i], article)), None)
+        if index is None:
+            index = len(unique)
+            unique.append(article)
+        else:
+            unique[index] = _merge(unique[index], article)
+        if doi:
+            by_doi[doi] = index
+        if title and index not in by_title.setdefault(title, []):
+            by_title[title].append(index)
     return unique
 
 
@@ -200,7 +284,7 @@ def build_article(
         authors = [name for name in authors if name]
         author = ", ".join(display_name(name) for name in authors)
     return {
-        "title": title or "",
+        "title": clean_title(title),
         "author": author or "",
         "authors": authors,
         "publisher_pdf": publisher_pdf,
@@ -244,18 +328,15 @@ def crossref_pdf_url(item: dict) -> str:
 def first_pdf_link(links: list) -> str:
     """First PDF-looking URL in a list of heterogeneous link records.
 
-    Different APIs name the type field differently (``documentStyle``,
-    ``type``, ``contentType``), so we check them all.
+    Different APIs name the type field differently, and DOAJ has the format in
+    ``content_type`` beside a ``type`` that says "fulltext", so we check them all.
     """
     for link in links or []:
         url = link.get("url") or ""
-        document_style = (
-            link.get("documentStyle")
-            or link.get("type")
-            or link.get("contentType")
-            or ""
+        kinds = " ".join(
+            str(link.get(field) or "") for field in ("documentStyle", "type", "contentType", "content_type")
         ).lower()
-        if url and ("pdf" in document_style or url.lower().endswith(".pdf")):
+        if url and ("pdf" in kinds or url.lower().endswith(".pdf")):
             return url
     return ""
 

@@ -176,6 +176,61 @@ class TestDedupeResults:
         out = dedupe_results(items)
         assert len(out) == 2
 
+    def test_same_work_with_and_without_doi(self):
+        base = {"title": "Yeast poration", "year": 2020}
+        doi = {**base, "doi": "10.1/a", "authors": ["Silva, Ana"], "source": "Crossref", "pdf_url": ""}
+        bare = {**base, "doi": "", "authors": ["Ana Silva"], "source": "CORE", "pdf_url": "http://oa/x.pdf"}
+        for items in ([doi, bare], [bare, doi]):
+            (only,) = dedupe_results(items)
+            assert (only["doi"], only["pdf_url"]) == ("10.1/a", "http://oa/x.pdf")
+
+    def test_preprint_joins_the_published_version(self):
+        paper = {"title": "Hysteresis", "year": 2026, "doi": "10.1/a", "authors": ["Silva, Ana"], "source": "OpenAlex"}
+        arxiv = {**paper, "year": "2025", "doi": "", "authors": ["Ana Silva"], "source": "arXiv", "pdf_url": "http://a/x.pdf"}
+        (only,) = dedupe_results([arxiv, paper])
+        assert (only["doi"], only["year"], only["pdf_url"]) == ("10.1/a", 2026, "http://a/x.pdf")
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"doi": "10.1/b"},
+            {"doi": "", "year": 2021},
+            {"doi": "", "authors": ["Costa, Bia"]},
+            {"doi": "", "authors": []},
+        ],
+    )
+    def test_doubtful_same_title_is_kept(self, change):
+        editorial = {"title": "Editorial", "year": 2020, "doi": "10.1/a", "authors": ["Silva, Ana"]}
+        assert len(dedupe_results([editorial, {**editorial, **change}])) == 2
+
+    def test_open_pdf_of_the_dropped_record_is_kept(self):
+        closed = {"doi": "10.1/a", "title": "T", "pdf_url": "http://publisher/x.pdf", "publisher_pdf": True}
+        opened = {"doi": "10.1/A", "title": "T", "pdf_url": "http://oa/x.pdf", "publisher_pdf": False}
+        assert dedupe_results([closed, opened])[0]["pdf_url"] == "http://oa/x.pdf"
+        assert dedupe_results([opened, closed])[0]["pdf_url"] == "http://oa/x.pdf"
+        # A publisher link may be paywalled: it is not lent to the other record.
+        assert dedupe_results([{"doi": "10.1/a", "title": "T"}, closed])[0].get("pdf_url") is None
+
+
+# ----------------------------------------------------------------------
+# titles
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "raw, shown",
+    [
+        ("In <i>S. cerevisiae</i>", "In S. cerevisiae"),
+        ("LiFePO&lt;sub&gt;4&lt;/sub&gt; &amp; more", "LiFePO4 & more"),
+        ('<jats:italic>E. coli</jats:italic> <span class="x">b\n c</span>', "E. coli b c"),
+        ("p < 0.05", "p < 0.05"),
+        ("p &lt; 0.05 and q &gt; 1", "p < 0.05 and q > 1"),
+        ("When a<b and c>d", "When a<b and c>d"),
+        ("Order x <i> y", "Order x <i> y"),
+        (None, ""),
+    ],
+)
+def test_title_loses_tags_but_not_text(raw, shown):
+    assert build_article(title=raw)["title"] == shown
+
 
 # ----------------------------------------------------------------------
 # build_article
@@ -294,3 +349,11 @@ class TestIdentifierValue:
 )
 def test_arxiv_query_requires_every_word(typed, sent):
     assert arxiv_query(typed) == sent
+
+
+def test_doaj_pdf_link_is_recognized():
+    links = [
+        {"content_type": "text/html", "type": "fulltext", "url": "http://x/1"},
+        {"content_type": "pdf", "type": "fulltext", "url": "http://x/2"},
+    ]
+    assert first_pdf_link(links) == "http://x/2"

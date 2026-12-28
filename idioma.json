@@ -37,6 +37,7 @@
     "success": "Sucesso",
     "csv_saved": "CSV salvo.",
     "bib_saved": "BibTeX salvo.",
+    "export_error": "Não foi possível gravar o arquivo. Se ele estiver aberto em outro programa, feche-o e tente de novo.",
     "pdf_saved": "PDF salvo.",
     "status_searching": "Buscando artigos...",
     "status_downloading": "Baixando PDF...",
@@ -46,6 +47,7 @@
     "status_no_email": "PDF aberto não procurado no Unpaywall: defina SEARCH_ARTICLE_EMAIL",
     "reason_rate_limit": "limite de uso",
     "reason_rate_limit_no_key": "limite de uso sem a chave CORE_API_KEY; tente mais tarde",
+    "reason_timeout": "tempo esgotado",
     "reason_error": "erro de rede ou de resposta"
   },
   "en": {
@@ -86,6 +88,7 @@
     "success": "Success",
     "csv_saved": "CSV saved.",
     "bib_saved": "BibTeX saved.",
+    "export_error": "The file could not be written. If it is open in another program, close it and try again.",
     "pdf_saved": "PDF saved.",
     "status_searching": "Searching articles...",
     "status_downloading": "Downloading PDF...",
@@ -95,6 +98,7 @@
     "status_no_email": "open PDF not looked up in Unpaywall: set SEARCH_ARTICLE_EMAIL",
     "reason_rate_limit": "rate limit",
     "reason_rate_limit_no_key": "rate limit without CORE_API_KEY; try again later",
+    "reason_timeout": "timed out",
     "reason_error": "network or response error"
   }
 }
