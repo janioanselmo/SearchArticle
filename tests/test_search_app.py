@@ -462,6 +462,22 @@ def test_bibtex_authors_and_unique_keys(app, monkeypatch, tmp_path):
     assert first["author"] == "Silva, Ana and John Souza and {Food and Drug Administration}"
 
 
+def test_bibtex_title_does_not_break_latex(app, monkeypatch, tmp_path):
+    title = "50% reduction of A_B & C #1 in $H_2O$"
+    app.results = [
+        sa.build_article(title=title, authors=["Food & Drug Agency"], year=2020, doi="10.1/a_b", url="https://x.org/a_b?c=1&d=%20")
+    ]
+    path = tmp_path / "out.bib"
+    monkeypatch.setattr(sa.filedialog, "asksaveasfilename", lambda **k: str(path))
+    app._fill_table()
+    app.export_bibtex()
+    entry = bibtexparser.loads(path.read_text(encoding="utf-8")).entries[0]
+    assert entry["title"] == r"50\% reduction of A\_B \& C \#1 in $H_2O$"
+    assert entry["author"] == r"Food \& Drug Agency"
+    assert (entry["doi"], entry["url"]) == ("10.1/a_b", "https://x.org/a_b?c=1&d=%20")
+    assert app.results[0]["title"] == title
+
+
 def test_csv_columns_are_unchanged(app, monkeypatch, tmp_path):
     app.results = [sa.build_article(title="T", authors=["Silva, Ana"], year=2020)]
     path = tmp_path / "out.csv"

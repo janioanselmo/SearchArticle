@@ -17,6 +17,7 @@ from helpers import (
     first_pdf_link,
     generate_bib_key,
     identifier_value,
+    latex_escape,
     safe_pdf_filename,
     safe_year,
     year_matches,
@@ -131,6 +132,24 @@ class TestGenerateBibKey:
         key = generate_bib_key({"author": "", "year": "", "title": ""})
         # Author -> Author, Year -> empty, Title -> Untitled.
         assert key == "AuthorUntitled"
+
+
+# ----------------------------------------------------------------------
+# latex_escape
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("50% of A&B, x_1 #2", r"50\% of A\&B, x\_1 \#2"),
+        ("Costs from $5 to $10", r"Costs from \$5 to \$10"),
+        ("10^5 cells", r"10\^{}5 cells"),
+        (r"The $\alpha_s^2$ and $\Lambda$ at 5%", r"The $\alpha_s^2$ and $\Lambda$ at 5\%"),
+        (r"Already 50\% and A\&B", r"Already 50\% and A\&B"),
+        ("Café – naïve", "Café – naïve"),
+    ],
+)
+def test_latex_escape(text, expected):
+    assert latex_escape(text) == expected
 
 
 # ----------------------------------------------------------------------

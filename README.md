@@ -23,7 +23,7 @@ Interface gráfica em `tkinter` para pesquisar artigos por palavra-chave, interv
 - Filtros por palavra-chave, ano inicial, ano final e autor. O intervalo de anos vai na consulta de cada base (na CORE, o filtro é feito sobre até 100 registros recebidos). O autor também vai na consulta, menos na CORE e na Semantic Scholar, onde é filtrado sobre até 100 registros; acentos não fazem diferença.
 - Fontes que não responderam aparecem no rodapé como **BUSCA INCOMPLETA**, com o motivo; limite de uso (HTTP 429) é tentado de novo antes. Uma base que não termina em 90 segundos é deixada de lado, com o aviso "tempo esgotado".
 - Tabela ordenável; a exportação sai na ordem da tela.
-- Exportação `.csv` (UTF-8 com BOM, para o Excel mostrar os acentos) e `.bib` (BibTeX), com autores separados por ` and ` e chaves sem repetição (`Silva2020Deep`, `Silva2020Deepa`).
+- Exportação `.csv` (UTF-8 com BOM, para o Excel mostrar os acentos) e `.bib` (BibTeX), com autores separados por ` and `, chaves sem repetição (`Silva2020Deep`, `Silva2020Deepa`) e caracteres especiais do LaTeX escapados.
 - **Busca e download em threads**: barra de progresso indeterminada + status no rodapé; UI nunca congela.
 - Logging em `search_article.log` para diagnóstico.
 
@@ -133,7 +133,7 @@ Tkinter GUI to search scientific articles by keyword, year range and author. Res
 - Filters by keyword, start year, end year and author. The year range is sent in each source's query (for CORE, up to 100 received records are filtered locally). The author is sent too, except to CORE and Semantic Scholar, where up to 100 records are filtered locally; accents make no difference.
 - Sources that did not answer are shown in the footer as **INCOMPLETE SEARCH**, with the reason; rate limits (HTTP 429) are retried first. A source that does not finish in 90 seconds is left out, shown as "timed out".
 - Sortable results table; exports follow the order on screen.
-- CSV (UTF-8 with BOM, so Excel shows accents) and BibTeX export, with authors joined by ` and ` and unique keys (`Silva2020Deep`, `Silva2020Deepa`).
+- CSV (UTF-8 with BOM, so Excel shows accents) and BibTeX export, with authors joined by ` and `, unique keys (`Silva2020Deep`, `Silva2020Deepa`) and LaTeX special characters escaped.
 - **Threaded search and download**: indeterminate progress bar + status in the footer; UI never freezes.
 - Logging to `search_article.log` for diagnostics.
 

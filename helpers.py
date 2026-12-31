@@ -147,6 +147,22 @@ def bibtex_authors(article: dict) -> str:
     return " and ".join(f"{{{n}}}" if re.search(r"\sand\s", n, re.I) else n for n in names)
 
 
+# Inline math as arXiv sends it. "$5 to $10" is money: a space comes before the second "$".
+_MATH = re.compile(r"((?<!\\)\$(?=\S)[^$]*?(?<=[^\s\\])\$(?!\d))")
+
+
+def latex_escape(text: str) -> str:
+    """Escape the characters that break LaTeX, keeping the math and the escapes already there."""
+    parts = _MATH.split(text)
+    for i, part in enumerate(parts):
+        if i % 2:  # Inside math, "_", "^" and "$" have their own meaning
+            parts[i] = re.sub(r"(?<!\\)([%&#])", r"\\\1", part)
+        else:
+            part = re.sub(r"(?<!\\)([%&#_$])", r"\\\1", part)
+            parts[i] = re.sub(r"(?<!\\)\^", r"\\^{}", part)
+    return "".join(parts)
+
+
 def author_matches(article: dict, wanted: str) -> bool:
     """Author filter that ignores case and accents and accepts both name orders."""
     names = "\n".join([article.get("author", ""), *(article.get("authors") or [])])

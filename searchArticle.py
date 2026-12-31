@@ -52,6 +52,7 @@ from helpers import (  # noqa: E402
     first_pdf_link,
     generate_bib_key,
     identifier_value,
+    latex_escape,
     person_name,
     safe_pdf_filename,
     safe_year,
@@ -585,8 +586,8 @@ class ArticleSearcherApp:
             entry = {
                 "ENTRYTYPE": "article",
                 "ID": bib_key,
-                "author": bibtex_authors(item),
-                "title": item["title"],
+                "author": latex_escape(bibtex_authors(item)),
+                "title": latex_escape(item["title"]),
                 "year": str(item["year"] or ""),
                 "doi": clean_doi(item["doi"]),
                 "url": item["url"],

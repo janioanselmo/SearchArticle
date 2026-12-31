@@ -26,6 +26,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 - Europe PMC, PubMed e Crossref não mostram mais artigos fora do período pedido.
 - O e-mail do autor saiu do código: cada usuário informa o seu em `SEARCH_ARTICLE_EMAIL` (opcional). **Sem ele, o Unpaywall não é consultado.**
 - Filtro de ano enviado às bases, consultas em paralelo e BibTeX com autores e chaves válidos.
+- BibTeX: `%`, `&`, `_`, `#`, `$` e `^` no título e nos autores saem escapados e não quebram mais a compilação no LaTeX; fórmulas entre `$` são mantidas.
 - CSV abre no Excel com os acentos certos (UTF-8 com BOM).
 - DOI com endereço antigo (`http://`, `dx.doi.org`) é reconhecido, artigo da Europe PMC sem PMCID ganha link clicável e DOI com símbolos vai codificado ao Unpaywall.
 - Log limitado a 1 MB mais três arquivos anteriores; pasta sem permissão de escrita não impede o programa de abrir.
@@ -47,6 +48,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 - Europe PMC, PubMed and Crossref no longer show articles outside the requested period.
 - The author's email was removed from the code: each user sets their own in `SEARCH_ARTICLE_EMAIL` (optional). **Without it, Unpaywall is not queried.**
 - Year filter sent to the sources, parallel queries, and BibTeX with valid authors and keys.
+- BibTeX: `%`, `&`, `_`, `#`, `$` and `^` in titles and authors are escaped and no longer break the LaTeX build; formulas between `$` are kept.
 - The CSV opens in Excel with the right accents (UTF-8 with BOM).
 - DOIs with an old address (`http://`, `dx.doi.org`) are recognized, Europe PMC articles without a PMCID get a working link, and DOIs with symbols are encoded for Unpaywall.
 - Log limited to 1 MB plus three older files; a read-only folder no longer keeps the app from opening.
